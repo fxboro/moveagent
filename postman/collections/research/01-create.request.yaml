@@ -1,0 +1,17 @@
+$kind: http-request
+name: Create synthetic research assessment
+order: 1000
+method: POST
+url: '{{baseUrl}}/candidates/triage'
+headers:
+  - key: Content-Type
+    value: application/json
+body:
+  type: json
+  content: '{"name":"Postman Synthetic","raw_cv_text":"Synthetic BSc profile for a local research workflow test. No real candidate information.","language_level":"B1"}'
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |
+      pm.test('Research accepted', () => pm.response.to.have.status(202));
+      pm.collectionVariables.set('cid', pm.response.json().candidate_id);

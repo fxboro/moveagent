@@ -41,7 +41,7 @@ def execute_pdf_test(output_path=None):
     headings = ('Executive Summary', 'Module Matching', 'Visa Compliance')
     for number, (page, layout, heading) in enumerate(zip(reader.pages, document.pages, headings), 1):
         text = page.extract_text()
-        for expected in (heading, f'Page {number} of 3', 'CONFIDENTIAL', 'EURO-AFRO ELITE CONSULTANCY'):
+        for expected in (heading, f'Page {number} of 3', 'CONFIDENTIAL', 'MoveAgent'):
             if expected not in text:
                 raise AssertionError(f'Page {number} missing {expected!r}')
         watermark_boxes = []

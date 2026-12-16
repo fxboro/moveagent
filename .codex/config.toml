@@ -1,0 +1,6 @@
+[mcp_servers.chrome-devtools]
+command = "node"
+args = ["C:/Developments/moveagent/tools/frontend-agents/node_modules/chrome-devtools-mcp/out/Default/gen/src/bin/chrome-devtools-mcp.js", "--isolated", "--headless", "--no-usage-statistics", "--no-performance-crux"]
+env = { SystemRoot = "C:\\Windows", PROGRAMFILES = "C:\\Program Files" }
+startup_timeout_sec = 60
+

@@ -1,0 +1,21 @@
+purpose: Exercise the real OpenAI SDK and durable loop over local HTTP without paid calls.
+provenance:
+  contract: https://developers.openai.com/api/docs/guides/function-calling
+  owner_mock_search: Skipped; local CLI has no authenticated workspace.
+  fixture: Locally authored subset, not an OpenAI-maintained mock.
+assumptions:
+  - Chat completions returns one tool call when parallel_tool_calls is false.
+  - A tool result is appended with its matching tool_call_id before the next request.
+checks:
+  - Two real SDK HTTP requests produce a persisted question and validated final result.
+  - HTTP 500 raises and retains the token reservation for a failed attempt.
+observed:
+  date: '2026-12-07'
+  result: Both HTTP SDK tests passed; simulated request log recorded four 200 responses and one 500.
+  recovery: Retrying the failed stage completed using the same persisted checkpoint and budget.
+unverified:
+  - Live model quality, provider credentials and quota.
+  - Brave search and official-source website availability.
+  - Browser source rendering on this machine.
+run: postman simulation run postman/simulations/research/research.sim.yaml --port 4012 --no-history --output ndjson
+tests: Set MOVEAGENT_SIMULATION_URL=http://127.0.0.1:4012/openai/v1 and run pytest backend/tests/test_transport.py.

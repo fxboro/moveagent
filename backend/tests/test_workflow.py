@@ -5,25 +5,15 @@ from io import BytesIO
 from zipfile import ZipFile
 import pytest
 
-_temp = tempfile.TemporaryDirectory()
-os.environ['DATABASE_URL'] = 'sqlite:///' + str(Path(_temp.name) / 'test.db')
-os.environ['AGENT_MODE'] = 'demo'
-
 from fastapi.testclient import TestClient
 from backend.app import app
 from backend.database import engine
-
-@pytest.fixture(scope='session', autouse=True)
-def dispose_test_database():
-    yield
-    engine.dispose()
-    _temp.cleanup()
 
 PROFILE = {'name': 'Ada Example', 'raw_cv_text': 'BSc in computer science. Three years of software development experience. Interested in postgraduate study.', 'language_level': 'B1'}
 
 def test_complete_workflow_and_gate():
     with TestClient(app) as client:
-        created = client.post('/candidates/triage', json=PROFILE)
+        created = client.post('/candidates/triage', json={**PROFILE, 'workflow': 'legacy'})
         assert created.status_code == 202
         cid = created.json()['candidate_id']
         detail = client.get(f'/candidates/{cid}').json()
@@ -53,8 +43,8 @@ def test_complete_workflow_and_gate():
 
 def test_rejection_retry_and_isolation():
     with TestClient(app) as client:
-        first = client.post('/candidates/triage', json=PROFILE).json()['candidate_id']
-        second = client.post('/candidates/triage', json={**PROFILE, 'name': 'Second Candidate'}).json()['candidate_id']
+        first = client.post('/candidates/triage', json={**PROFILE, 'workflow': 'legacy'}).json()['candidate_id']
+        second = client.post('/candidates/triage', json={**PROFILE, 'name': 'Second Candidate', 'workflow': 'legacy'}).json()['candidate_id']
         ids = [m['id'] for m in client.get(f'/candidates/{first}').json()['matches']]
         assert client.post(f'/candidates/{second}/approve', json={'approved_ids': ids}).status_code == 422
         assert client.post(f'/candidates/{first}/reject').status_code == 200
@@ -90,7 +80,7 @@ def test_missing_live_key_fails_honestly(monkeypatch):
     monkeypatch.setenv('AGENT_MODE', 'live')
     monkeypatch.delenv('OPENAI_API_KEY', raising=False)
     with TestClient(app) as client:
-        cid = client.post('/candidates/triage', json=PROFILE).json()['candidate_id']
+        cid = client.post('/candidates/triage', json={**PROFILE, 'workflow': 'legacy'}).json()['candidate_id']
         result = client.get(f'/candidates/{cid}').json()
         assert result['current_status'] == 'failed'
         assert 'OPENAI_API_KEY' in result['error']

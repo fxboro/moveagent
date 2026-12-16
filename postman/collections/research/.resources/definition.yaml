@@ -1,0 +1,5 @@
+$kind: collection
+name: MoveAgent research gates
+variables:
+  - key: baseUrl
+    value: http://127.0.0.1:8011

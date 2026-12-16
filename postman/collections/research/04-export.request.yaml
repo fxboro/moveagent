@@ -1,0 +1,10 @@
+$kind: http-request
+name: Unapproved export is blocked
+order: 4000
+method: GET
+url: '{{baseUrl}}/candidates/{{cid}}/export/pdf'
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |
+      pm.test('Export blocked', () => pm.response.to.have.status(409));

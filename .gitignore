@@ -7,5 +7,7 @@ __pycache__/
 .env.local
 node_modules/
 .next/
+.next-qa/
+*.tmp.md
 *.tsbuildinfo
 artifacts/

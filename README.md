@@ -1,6 +1,6 @@
-# Euro–Afro Elite Placement Commander
+# MoveAgent
 
-Single-user Next.js 14 dashboard, FastAPI service, SQLAlchemy/SQLite persistence, and direct GPT-4o function calling. Obsidian, champagne and gold interface with four-way triage, ten-match human approval, audit history, and watermarked PDF/editable Word dossiers.
+Single-user Next.js 14 dashboard, FastAPI service, SQLAlchemy/SQLite persistence, and direct GPT-4o tool calling. Route-aware orchestration connects degree study, Ausbildung, skilled work, Opportunity Card and EU Blue Card research, including conditional combinations. Evidence review and human approval unlock route-specific PDF/editable Word dossiers.
 
 ## Run locally (PowerShell)
 
@@ -25,17 +25,46 @@ Open http://127.0.0.1:3000. The database is created automatically at `backend/pr
 
 ## Execution modes
 
-Default `AGENT_MODE=demo` runs the entire workflow without credentials. It uses fixed, explicitly illustrative scores, ten university research seeds, and template drafts. It does not claim to assess the candidate.
+Default `AGENT_MODE=demo` shows explicitly illustrative scores and a mixed-route plan without credentials. It stops at needs_review because no live evidence has been gathered. Existing legacy candidates retain the previous ten-choice demonstration workflow.
 
-To enable live specialists, set `AGENT_MODE=live` and `OPENAI_API_KEY` in `backend/.env`, then restart the backend. Profile text is sent to OpenAI in live mode. The requested model is exactly `gpt-4o`; three bounded specialist calls perform scoring, matching and drafting. Missing credentials fail visibly; live mode never silently falls back to fabricated results. Model results are provisional and require review.
+To enable live specialists, set `AGENT_MODE=live` and `OPENAI_API_KEY` in `backend/.env`, then restart the backend. Add `BRAVE_SEARCH_API_KEY` for search. For browser rendering, set `RESEARCH_BROWSER_CHANNEL=chrome` for installed Chrome or run `.venv/Scripts/python.exe -m playwright install chromium` for bundled Chromium. Profile text is sent to OpenAI in live mode. GPT-4o uses a bounded, persisted tool loop. Missing credentials fail visibly; live mode never silently falls back to fabricated results. See [agent research](docs/agent-research.md) for capabilities, budgets and source policies.
 
 ## Workflow
 
-1. Add a name, German level and extracted CV/transcript text (or a `.txt` file).
-2. Follow the persisted four-way assessment and specialist audit history.
-3. Review ten research choices. Select each checkbox, then approve all ten to release drafting. Reject all keeps drafting locked; retry starts a new research batch.
-4. Review motivation letter, cover letter and enquiry email. Export as watermarked PDF or editable DOCX. Nothing is sent or submitted externally.
-5. Run on-demand Anabin, ZAB or migration portal checks. These report reachability and direct you to manual review, not an automatic recognition determination.
+1. Start in the case inbox. Filter My decisions, Missing information, Agents working, Failed jobs or Drafts ready; search all case summaries without loading every profile body. Candidate portfolio uses the same searchable all-case view, and Document studio lists completed drafts.
+2. Add a name, German level and extracted CV/transcript text (or a `.txt` file).
+3. Review the orchestrator's recommended routes, combinations and missing facts. The specialist researches those tracks with official sources.
+4. Inspect source excerpts, candidate facts and verification results. Select supported options, acknowledge uncertainty and record a review note to release drafting. Unsupported options stay blocked. Retry resumes failed research; fresh research replaces current artifacts and renews the budget.
+5. Review route-specific letters or preparation notes and an enquiry email. Export as watermarked PDF or editable DOCX. Nothing is sent or submitted externally.
+6. Run on-demand Anabin, ZAB or migration portal checks. These report reachability and direct you to manual review, not an automatic recognition determination.
+
+The inbox is read-only. Opening the overview does not start research, retry jobs or
+approve drafting. Its precedence is failed jobs, blocking missing information, human
+decisions, active agents and completed drafts; secondary issue details do not
+double-count a case. Legacy ten-choice approval remains in its original component.
+
+## Database migration
+
+On startup, `backend/migrations.py` idempotently applies:
+
+1. `upgrade_case_inbox`: adds nullable `responsible_role` and `due_at` columns to `candidates`.
+2. `upgrade_candidate_memory`: adds `profile_version` and `active_run_id` to `candidates`, `run_id` to `generated_dossiers`, removes the single-run `UNIQUE(candidate_id)` constraint on `research_runs` (adding version/outdated/superseding columns while preserving all existing rows and IDs), and creates `candidate_facts`, `case_timeline` and `case_questions`.
+
+Existing records are preserved intact. Back up `backend/premium_consultancy.db` before changing application versions.
+
+To roll Phase 2 back, stop FastAPI, revert the Phase 2 code, and run:
+
+```powershell
+.\.venv\Scripts\python.exe -c "from backend.database import engine; from backend.migrations import downgrade_candidate_memory; downgrade_candidate_memory(engine)"
+```
+
+To roll Phase 1 back as well:
+
+```powershell
+.\.venv\Scripts\python.exe -c "from backend.database import engine; from backend.migrations import downgrade_case_inbox; downgrade_case_inbox(engine)"
+```
+
+Do not run downgrades while the updated ORM is serving requests.
 
 ## Verification
 

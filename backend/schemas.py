@@ -1,5 +1,5 @@
 from typing import Literal
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 class StrictModel(BaseModel):
     model_config = ConfigDict(extra='forbid')
@@ -8,6 +8,7 @@ class CandidateCreate(StrictModel):
     name: str = Field(min_length=1, max_length=120)
     raw_cv_text: str = Field(min_length=30, max_length=30000)
     language_level: Literal['None', 'A1', 'A2', 'B1', 'B2', 'C1', 'C2'] = 'None'
+    workflow: Literal['research', 'legacy'] = 'research'
 
 class Scores(StrictModel):
     direct_work_score: int = Field(ge=0, le=100)
@@ -37,3 +38,206 @@ class Approval(StrictModel):
 class CheckRequest(StrictModel):
     institution_name: str = Field(default='Not specified', min_length=1, max_length=200)
     source: Literal['anabin', 'migration', 'zab'] = 'anabin'
+
+
+Track = Literal['masters', 'bachelors', 'ausbildung', 'skilled_work', 'opportunity_card', 'blue_card']
+
+
+class TrackRecommendation(StrictModel):
+    track: Track
+    rationale: str = Field(min_length=10, max_length=2500)
+    priority: Literal['primary', 'complementary', 'alternative']
+    prerequisites_to_check: list[str] = Field(min_length=1, max_length=12)
+
+
+class RoutePlan(StrictModel):
+    scores: Scores
+    recommendations: list[TrackRecommendation] = Field(min_length=1, max_length=6)
+    combination_strategy: str = Field(min_length=10, max_length=3000)
+    missing_profile_information: list[str] = Field(max_length=20)
+
+
+class Requirement(StrictModel):
+    claim: str = Field(min_length=10, max_length=1500)
+    evidence_ids: list[int] = Field(min_length=1, max_length=6)
+    candidate_fact: str = Field(max_length=1500, description='Exact substring from CV, or empty if missing. Never infer equivalence.')
+    assessment: Literal['potential_match', 'gap', 'unknown']
+
+
+class RouteOption(StrictModel):
+    id: str = Field(pattern=r'^[a-z0-9_-]{1,60}$')
+    track: Track
+    title: str = Field(min_length=3, max_length=250)
+    institution_or_authority: str = Field(min_length=2, max_length=250)
+    rationale: str = Field(min_length=10, max_length=2500)
+    requirements: list[Requirement] = Field(min_length=1, max_length=12)
+    next_steps: list[str] = Field(min_length=1, max_length=12)
+    unresolved_questions: list[str] = Field(max_length=15)
+
+
+class ResearchProposal(StrictModel):
+    options: list[RouteOption] = Field(max_length=10)
+    unavailable_tracks: list[Track] = Field(max_length=6)
+    limitations: list[str] = Field(max_length=20)
+
+
+class ClaimReview(StrictModel):
+    option_id: str
+    requirement_index: int = Field(ge=0, le=11)
+    verdict: Literal['supported', 'unsupported', 'contradictory']
+    reason: str = Field(min_length=5, max_length=2000)
+
+
+class VerificationReport(StrictModel):
+    reviews: list[ClaimReview] = Field(max_length=120)
+    limitations: list[str] = Field(max_length=20)
+
+
+class ResearchApproval(StrictModel):
+    option_ids: list[str] = Field(min_length=1, max_length=10)
+    acknowledge_uncertainty: bool
+    review_note: str = Field(min_length=10, max_length=3000)
+    assessment_id: int | None = None
+    profile_version: int | None = None
+
+
+FactCategory = Literal[
+    'education',
+    'subject_credits',
+    'experience',
+    'languages',
+    'career_goals',
+    'location_preferences',
+    'funding',
+    'offer_details',
+]
+FactOrigin = Literal[
+    'cv_intake',
+    'candidate_statement',
+    'consultant_note',
+    'verified_document',
+    'question_answer',
+]
+VerificationState = Literal['unknown', 'self_reported', 'verified_document']
+
+
+class CandidateFactCreate(StrictModel):
+    category: FactCategory
+    label: str = Field(min_length=2, max_length=160)
+    value: str | None = Field(default=None, max_length=2000)
+    origin: FactOrigin = 'consultant_note'
+    recorded_date: str | None = Field(default=None, max_length=64)
+    verification_state: VerificationState = 'self_reported'
+    source_quote: str | None = Field(default=None, max_length=2000)
+
+    @model_validator(mode='after')
+    def validate_verification_boundary(self):
+        cleaned_value = (self.value or '').strip() or None
+        cleaned_quote = (self.source_quote or '').strip() or None
+        self.value = cleaned_value
+        self.source_quote = cleaned_quote
+        self.label = self.label.strip()
+        if not self.label:
+            raise ValueError('Fact label cannot be blank')
+        if cleaned_value is None:
+            if self.verification_state != 'unknown':
+                raise ValueError('Facts without a value must use verification_state="unknown"')
+        else:
+            if self.verification_state == 'unknown':
+                raise ValueError('Unknown facts cannot carry a non-empty value; clear the value or mark self_reported')
+        if self.verification_state == 'verified_document':
+            if self.origin != 'verified_document':
+                raise ValueError('Self-reported or consultant origins cannot be marked verified_document')
+            if not cleaned_quote or len(cleaned_quote) < 3:
+                raise ValueError('Verified documents require an exact source quote or citation')
+        return self
+
+
+class QuestionAnswerRequest(StrictModel):
+    answer_text: str | None = Field(default=None, max_length=2000)
+    mark_unknown: bool = False
+    category: FactCategory | None = None
+    label: str | None = Field(default=None, max_length=160)
+    origin: FactOrigin = 'question_answer'
+    recorded_date: str | None = Field(default=None, max_length=64)
+    verification_state: VerificationState = 'self_reported'
+    source_quote: str | None = Field(default=None, max_length=2000)
+    supersedes_fact_id: int | None = None
+
+    @model_validator(mode='after')
+    def validate_answer_boundary(self):
+        cleaned_answer = (self.answer_text or '').strip() or None
+        cleaned_quote = (self.source_quote or '').strip() or None
+        self.answer_text = cleaned_answer
+        self.source_quote = cleaned_quote
+        if self.mark_unknown:
+            self.verification_state = 'unknown'
+            self.answer_text = None
+        elif not cleaned_answer:
+            raise ValueError('Provide an answer or mark the fact as unknown')
+        elif self.verification_state == 'unknown':
+            raise ValueError('A provided answer cannot have verification_state="unknown"')
+        if self.verification_state == 'verified_document':
+            if self.origin != 'verified_document':
+                raise ValueError('Verified document answers must have origin="verified_document"')
+            if not cleaned_quote or len(cleaned_quote) < 3:
+                raise ValueError('Verified document answers require an exact source quote or citation')
+        return self
+
+
+class ReassessRequest(StrictModel):
+    reason: str | None = Field(default=None, max_length=500)
+    expected_profile_version: int | None = None
+
+
+CaseQueue = Literal['my_decisions', 'missing_information', 'agents_working', 'failed_jobs', 'drafts_ready']
+CaseIssueCode = Literal['missing_candidate_fact', 'missing_source', 'expired_evidence', 'demo_limitation', 'technical_failure']
+CaseAction = Literal['review_research', 'review_legacy', 'refresh_research', 'retry', 'monitor', 'open_drafts']
+
+
+class CaseIssue(StrictModel):
+    code: CaseIssueCode
+    detail: str = Field(min_length=1, max_length=3000)
+
+
+class InboxQuestion(StrictModel):
+    id: int
+    category: FactCategory
+    question: str
+
+
+class CaseSummary(StrictModel):
+    id: int
+    name: str
+    workflow: Literal['research', 'legacy']
+    mode: Literal['demo', 'live']
+    status: str
+    queue: CaseQueue
+    recommended_tracks: list[str]
+    responsible_role: str | None
+    blocker: str
+    issues: list[CaseIssue]
+    last_activity: str
+    next_action: str
+    action: CaseAction
+    due_at: str | None
+    profile_version: int = 1
+    active_assessment_id: int | None = None
+    assessment_version: int | None = None
+    is_outdated: bool = False
+    open_questions: list[InboxQuestion] = Field(default_factory=list)
+
+
+class CaseCounts(StrictModel):
+    my_decisions: int
+    missing_information: int
+    agents_working: int
+    failed_jobs: int
+    drafts_ready: int
+
+
+class CaseInbox(StrictModel):
+    mode: str
+    cases: list[CaseSummary]
+    counts: CaseCounts
+    checks: list[dict]

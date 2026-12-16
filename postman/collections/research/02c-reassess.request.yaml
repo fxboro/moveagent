@@ -1,0 +1,18 @@
+$kind: http-request
+name: Start versioned reassessment
+order: 2800
+method: POST
+url: '{{baseUrl}}/candidates/{{cid}}/assessments/reassess'
+headers:
+  - key: Content-Type
+    value: application/json
+body:
+  type: json
+  content: '{"reason":"Postman synthetic reassessment after recording language certificate"}'
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |
+      pm.test('Reassessment accepted', () => pm.response.to.have.status(202));
+      const body = pm.response.json();
+      pm.test('Version incremented', () => pm.expect(body.version).to.be.above(1));

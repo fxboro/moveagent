@@ -1,0 +1,23 @@
+$kind: http-request
+name: Record fact and versioned reassessment
+order: 2700
+method: POST
+url: '{{baseUrl}}/candidates/{{cid}}/facts'
+headers:
+  - key: Content-Type
+    value: application/json
+body:
+  type: json
+  content: '{"category":"languages","label":"German B2 certificate (synthetic)","value":"Goethe-Zertifikat B2","origin":"verified_document","verification_state":"verified_document","source_quote":"Synthetic certificate excerpt: Goethe-Zertifikat B2 passed."}'
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |
+      pm.test('Fact recorded', () => pm.response.to.have.status(201));
+      const body = pm.response.json();
+      pm.test('Profile version incremented', () => pm.expect(body.profile_version).to.be.above(1));
+      pm.test('Fact verification boundary preserved', () => {
+        const fact = body.case_record.facts.find(f => f.id === body.fact_id);
+        pm.expect(fact.verification_state).to.eql('verified_document');
+        pm.expect(fact.source_quote).to.include('Goethe-Zertifikat B2');
+      });

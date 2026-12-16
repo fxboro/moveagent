@@ -1,4 +1,72 @@
-# Verification — 8 November 2026
+# Verification
+
+## Phase 2 — candidate memory and safe reassessment — 15 December 2026
+
+- Isolated pytest database: **32 passed, 2 skipped**. New coverage in `backend/tests/test_candidate_memory.py` verifies:
+  - Recording a previously missing verified German B2 language certificate, running versioned reassessment v2, exact-quote validation against versioned facts (not in `raw_cv_text`) while preserving `raw_cv_text` intact, and before/after comparison with human recheck items.
+  - Prior v1 evidence, approvals, and dossiers preserved read-only; prior approval cannot unlock v2; stale browser tabs submitting old `assessment_id` or `profile_version` receive `409 Conflict`.
+  - Verification boundary enforcement: self-reported origins cannot be marked `verified_document` (`422`), verified documents require an exact `source_quote` (`422`), unknown values are allowed, and fact corrections supersede prior versions without mutating history.
+  - Cross-candidate isolation: Candidate 2 cannot retrieve Candidate 1's facts, correct facts (`404`), answer questions (`404`), view Candidate 1's assessments (`404`), or compare them (`404`).
+  - Stale worker and changed-profile resume protection: old workers cannot release drafts after profile/assessment changes; resuming a failed run succeeds only when unchanged and returns `409` after a material fact update.
+  - Pre-upgrade SQLite database migration preserves all original legacy and research records, removes `UNIQUE(candidate_id)` on `research_runs`, backfills `active_run_id`/`run_id`, and rolls back cleanly via `downgrade_candidate_memory`.
+- Frontend: `npm run typecheck` and `npm run build` passed (106 kB first-load JS). Modern Web Guidance informed native form semantics, verification-boundary feedback, `:user-invalid`/`aria-invalid` cues, and responsive layout.
+- API contract & Postman: `postman spec lint docs/openapi.json --issueType=syntax` passed (0 issues); `postman collection lint postman/collections/research` scanned 7 requests with 0 errors/warnings; `postman collection run postman/collections/research` against an isolated local SQLite DB passed **7 requests, 16 assertions, 0 failures**. No cloud workspace publication or paid live calls were made.
+- Browser verification (1440 px desktop, 390 px narrow mobile, keyboard Tab/Enter) against an isolated synthetic DB verified inline inbox question answering, outdated recommendation banner, adding/superseding structured facts, versioned reassessment (v1 -> v2 -> v3), before/after comparison, read-only historical assessment inspection, keyboard tab switching across all three case record sections, and 0 horizontal overflow on desktop and mobile.
+- Unverified: paid live GPT-4o reassessment runs, automated Lighthouse contrast audit, and native screen-reader pass.
+
+## Phase 1 — case inbox — 15 December 2026
+
+- Isolated pytest database: **27 passed, 2 skipped**. New coverage proves queue-count
+  reconciliation, missing/expired/demo/technical issue classification, lightweight
+  payloads, stale evidence becoming non-approvable, unknown ownership, and reversible
+  migration with original rows preserved.
+- `npm run typecheck` passed. `npm run build` passed; the static page first-load
+  JavaScript is 101 kB.
+- OpenAPI syntax lint: no issues. Postman collection lint: five requests, no errors
+  or warnings. The saved inbox request passed **4/4 assertions** against an isolated
+  local database; it verified HTTP 200, reconciled counts, sensitive-body absence and
+  actionable targets. No workspace publication or cloud call was made.
+- Browser verification used a separate temporary SQLite database with seven synthetic
+  cases: queued/active, failed, demo, research approval, expired evidence, completed
+  drafts and a separate legacy approval. At 1440 px and 390/375 px layouts, filters
+  retained state, counts reconciled, the long name wrapped, body overflow was zero,
+  and each row opened the expected research, retry, refresh, legacy or draft action.
+  Keyboard Tab reached the queue filter and Enter opened the selected case.
+- A 3.5-second poll preserved the research option, acknowledgement and review note.
+  The expired case disabled approval and retained the explicit fresh-research action.
+  Stale detail eligibility is recomputed server-side before it reaches the review UI.
+- Modern Web Guidance informed semantic table/mobile-card structure, container-based
+  reflow, focusable scrolling, wrapping, and scalable spacing. Automated Lighthouse
+  contrast scoring and a real screen-reader pass remain unverified.
+
+## Route-aware research implementation — 7 December 2026
+
+## Route-aware research implementation
+
+- Backend: **27 passed**, including legacy workflow/export regression tests, mixed degree/Ausbildung/card handoffs, human approval enforcement, unavailable/contradictory claims, stale-source rejection, exact quotes and cross-run evidence isolation, DNS pinning/redirect policy, HTML/PDF extraction, schema failures, tool permissions, durable receipts and budgets.
+- Two of those checks use the real OpenAI SDK against the saved **local Postman HTTP simulation**: multi-step tool calling and HTTP 500 recovery. Its request log confirmed five requests (four 200, one 500). No paid OpenAI calls were made.
+- Frontend: `npm run typecheck` and `npm run build` passed; production page generated at 98.3 kB first-load JS. Modern Web Guidance informed native form controls, visible labels, status text, source disclosures and responsive review layout.
+- API contract: `postman spec lint docs/openapi.json --issueType=syntax` passed, no issues. `postman collection lint postman/collections/research` scanned four requests with no errors or warnings.
+- API collection against isolated demo QA database: **4 requests, 7 assertions, 0 failures**. Initial sandbox attempts were blocked with localhost EACCES; rerunning outside the sandbox passed. No cloud workspace was used.
+- Live read-only HTTP smoke: `https://www.make-it-in-germany.com/en/` retrieved successfully through the restricted downloader (118,383 bytes, HTML). This verifies transport, not immigration requirements.
+- Playwright and bundled Chromium installed. JavaScript source rendering remains unverified at runtime.
+- Browser UI check could not run: Chrome connection unavailable, and the in-app browser webview timed out attaching twice. Desktop/mobile visual layout, focus/keyboard behavior and accessibility audit remain unverified for the new review panel.
+- `.env.example` now contains placeholders. A credential-like value previously present there should be rotated if active; rewriting the file does not remove Git history.
+
+Reproduce the HTTP simulation checks:
+
+```powershell
+postman simulation run postman/simulations/research/research.sim.yaml --port 4012 --no-history --output ndjson
+# Separate terminal:
+$env:MOVEAGENT_SIMULATION_URL='http://127.0.0.1:4012/openai/v1'
+.venv/Scripts/python.exe -m pytest backend/tests -q
+```
+
+Without the simulation variable, the two HTTP checks skip; 25 local tests remain. Use a separate demo database and port 8011 to run `postman collection run postman/collections/research` (creates synthetic records). The local CLI is signed out; governance lint requires login, syntax lint and local collection runs do not. `postman status` is unavailable in CLI 1.73.0. Skill-update checking could not resolve the remote host, so installed guidance was retained.
+
+Not verified: paid GPT-4o reasoning, Brave credentials/search responses, official-source completeness, actual candidate eligibility or public deployment. Demo stops at needs_review and never fabricates verified evidence.
+
+## Previous baseline — 8 November 2026
 
 - `npm run build`: passed with Next.js 14.2.35, including TypeScript validation and production page generation.
 - `python -m pytest backend/tests -q`: 5 passed. The installed Starlette reports a test-client deprecation warning for httpx; no test failures.

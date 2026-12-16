@@ -1,0 +1,8 @@
+simulation: moveagent-research
+routing: path
+mocks:
+  - name: openai-loop
+    routeKey: openai
+    origin:
+      - api.openai.com
+    path: postman/mocks/openai-loop/config.yaml

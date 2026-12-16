@@ -1,4 +1,6 @@
 from io import BytesIO
+import os
+from pathlib import Path
 from html import escape
 from docx import Document
 from docx.shared import Pt, RGBColor, Inches
@@ -16,7 +18,7 @@ def watermark(canvas, document):
     canvas.translate(A4[0]/2, A4[1]/2)
     canvas.rotate(42)
     canvas.setFont('Helvetica-Bold', 25)
-    canvas.drawCentredString(0, 0, 'EURO-AFRO ELITE CONSULTANCY')
+    canvas.drawCentredString(0, 0, 'MoveAgent')
     canvas.restoreState()
     canvas.setFillColor(colors.HexColor('#777777'))
     canvas.setFont('Helvetica', 8)
@@ -27,7 +29,7 @@ PDF_CSS = '''
 @page {
     size: A4;
     margin: 20mm;
-    @top-left { content: "EURO-AFRO ELITE CONSULTANCY"; font: 8pt sans-serif; color: #777; }
+    @top-left { content: "MoveAgent"; font: 8pt sans-serif; color: #777; }
     @bottom-left { content: "CONFIDENTIAL | Draft for human review"; font: 8pt sans-serif; color: #777; }
     @bottom-right { content: "Page " counter(page) " of " counter(pages); font: 8pt sans-serif; color: #777; }
 }
@@ -45,6 +47,13 @@ p { margin: 0 0 4mm; orphans: 3; widows: 3; overflow-wrap: anywhere; }
 '''
 
 def render_premium_document(candidate_name: str, doc_content: str, *, content_is_html=False):
+    # WeasyPrint reads this variable during its first import. Respect custom
+    # installations, and discover the official MSYS2 default on Windows.
+    if os.name == 'nt' and not os.environ.get('WEASYPRINT_DLL_DIRECTORIES'):
+        for directory in (Path('C:/msys64/ucrt64/bin'), Path('C:/msys64/mingw64/bin')):
+            if (directory / 'libgobject-2.0-0.dll').is_file():
+                os.environ['WEASYPRINT_DLL_DIRECTORIES'] = str(directory)
+                break
     from weasyprint import CSS, HTML
 
     if content_is_html:
@@ -61,7 +70,7 @@ def render_premium_document(candidate_name: str, doc_content: str, *, content_is
         content = ''.join(f'<p>{escape(paragraph) or "&#160;"}</p>' for paragraph in doc_content.split('\n'))
     markup = f'''<!doctype html><html lang="en"><head><meta charset="utf-8">
     <title>Strategic dossier: {escape(candidate_name)}</title></head><body>
-    <div class="watermark">EURO-AFRO ELITE CONSULTANCY</div>
+    <div class="watermark">MoveAgent</div>
     <h1>STRATEGIC DOSSIER</h1><p class="candidate">{escape(candidate_name)}</p>
     {content}</body></html>'''
     return HTML(string=markup).render(stylesheets=[CSS(string=PDF_CSS)])
@@ -93,7 +102,7 @@ def compile_editable_word_doc(candidate_name: str, doc_content: str, output_path
     title = doc.add_heading(f'Placement Dossier: {candidate_name}', 0)
     for run in title.runs:
         run.font.color.rgb = RGBColor(180, 150, 72)
-    section.header.paragraphs[0].text = 'EURO-AFRO ELITE CONSULTANCY'
+    section.header.paragraphs[0].text = 'MoveAgent'
     section.footer.paragraphs[0].text = 'CONFIDENTIAL | Draft for human review'
     for paragraph in doc_content.split('\n'):
         doc.add_paragraph(paragraph)

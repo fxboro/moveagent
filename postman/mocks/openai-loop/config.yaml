@@ -1,0 +1,10 @@
+version: 1
+id: 8e7d852b-5c9d-4c6a-bbde-b082f1a4257d
+name: OpenAI loop transport fixture
+slug: openai-loop-transport-fixture
+protocol: http
+port: 4011
+scenarios:
+  - name: default
+    path: ./default.js
+    default: true

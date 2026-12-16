@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "Premium Euro-African Placement Commander",
+    "title": "MoveAgent",
     "version": "1.0.0"
   },
   "paths": {
@@ -31,6 +31,24 @@
             "content": {
               "application/json": {
                 "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/case-inbox": {
+      "get": {
+        "summary": "Case Inbox",
+        "operationId": "case_inbox_case_inbox_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaseInbox"
+                }
               }
             }
           }
@@ -86,6 +104,287 @@
               "type": "integer",
               "title": "Cid"
             }
+          },
+          {
+            "name": "assessment_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Assessment Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/candidates/{cid}/case-record": {
+      "get": {
+        "summary": "Get Case Record",
+        "operationId": "get_case_record_candidates__cid__case_record_get",
+        "parameters": [
+          {
+            "name": "cid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Cid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/candidates/{cid}/facts": {
+      "post": {
+        "summary": "Create Fact",
+        "operationId": "create_fact_candidates__cid__facts_post",
+        "parameters": [
+          {
+            "name": "cid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Cid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CandidateFactCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/candidates/{cid}/facts/{fact_id}/correct": {
+      "post": {
+        "summary": "Correct Fact",
+        "operationId": "correct_fact_candidates__cid__facts__fact_id__correct_post",
+        "parameters": [
+          {
+            "name": "cid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Cid"
+            }
+          },
+          {
+            "name": "fact_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Fact Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CandidateFactCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/candidates/{cid}/questions/{qid}/answer": {
+      "post": {
+        "summary": "Answer Question",
+        "operationId": "answer_question_candidates__cid__questions__qid__answer_post",
+        "parameters": [
+          {
+            "name": "cid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Cid"
+            }
+          },
+          {
+            "name": "qid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Qid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuestionAnswerRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/candidates/{cid}/assessments/compare": {
+      "get": {
+        "summary": "Compare Candidate Assessments",
+        "operationId": "compare_candidate_assessments_candidates__cid__assessments_compare_get",
+        "parameters": [
+          {
+            "name": "cid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Cid"
+            }
+          },
+          {
+            "name": "from_run_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From Run Id"
+            }
+          },
+          {
+            "name": "to_run_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To Run Id"
+            }
           }
         ],
         "responses": {
@@ -135,6 +434,144 @@
             }
           }
         },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/candidates/{cid}/research/approve": {
+      "post": {
+        "summary": "Approve Research",
+        "operationId": "approve_research_candidates__cid__research_approve_post",
+        "parameters": [
+          {
+            "name": "cid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Cid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResearchApproval"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/candidates/{cid}/assessments/reassess": {
+      "post": {
+        "summary": "Reassess Candidate",
+        "operationId": "reassess_candidate_candidates__cid__assessments_reassess_post",
+        "parameters": [
+          {
+            "name": "cid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Cid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ReassessRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/candidates/{cid}/research/restart": {
+      "post": {
+        "summary": "Restart Research",
+        "operationId": "restart_research_candidates__cid__research_restart_post",
+        "parameters": [
+          {
+            "name": "cid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Cid"
+            }
+          }
+        ],
         "responses": {
           "202": {
             "description": "Successful Response",
@@ -289,6 +726,22 @@
               "type": "string",
               "title": "Format"
             }
+          },
+          {
+            "name": "assessment_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Assessment Id"
+            }
           }
         ],
         "responses": {
@@ -362,6 +815,15 @@
             ],
             "title": "Language Level",
             "default": "None"
+          },
+          "workflow": {
+            "type": "string",
+            "enum": [
+              "research",
+              "legacy"
+            ],
+            "title": "Workflow",
+            "default": "research"
           }
         },
         "additionalProperties": false,
@@ -371,6 +833,353 @@
           "raw_cv_text"
         ],
         "title": "CandidateCreate"
+      },
+      "CandidateFactCreate": {
+        "properties": {
+          "category": {
+            "type": "string",
+            "enum": [
+              "education",
+              "subject_credits",
+              "experience",
+              "languages",
+              "career_goals",
+              "location_preferences",
+              "funding",
+              "offer_details"
+            ],
+            "title": "Category"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 160,
+            "minLength": 2,
+            "title": "Label"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          },
+          "origin": {
+            "type": "string",
+            "enum": [
+              "cv_intake",
+              "candidate_statement",
+              "consultant_note",
+              "verified_document",
+              "question_answer"
+            ],
+            "title": "Origin",
+            "default": "consultant_note"
+          },
+          "recorded_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorded Date"
+          },
+          "verification_state": {
+            "type": "string",
+            "enum": [
+              "unknown",
+              "self_reported",
+              "verified_document"
+            ],
+            "title": "Verification State",
+            "default": "self_reported"
+          },
+          "source_quote": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Quote"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "category",
+          "label"
+        ],
+        "title": "CandidateFactCreate"
+      },
+      "CaseCounts": {
+        "properties": {
+          "my_decisions": {
+            "type": "integer",
+            "title": "My Decisions"
+          },
+          "missing_information": {
+            "type": "integer",
+            "title": "Missing Information"
+          },
+          "agents_working": {
+            "type": "integer",
+            "title": "Agents Working"
+          },
+          "failed_jobs": {
+            "type": "integer",
+            "title": "Failed Jobs"
+          },
+          "drafts_ready": {
+            "type": "integer",
+            "title": "Drafts Ready"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "my_decisions",
+          "missing_information",
+          "agents_working",
+          "failed_jobs",
+          "drafts_ready"
+        ],
+        "title": "CaseCounts"
+      },
+      "CaseInbox": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "title": "Mode"
+          },
+          "cases": {
+            "items": {
+              "$ref": "#/components/schemas/CaseSummary"
+            },
+            "type": "array",
+            "title": "Cases"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/CaseCounts"
+          },
+          "checks": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Checks"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "mode",
+          "cases",
+          "counts",
+          "checks"
+        ],
+        "title": "CaseInbox"
+      },
+      "CaseIssue": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "missing_candidate_fact",
+              "missing_source",
+              "expired_evidence",
+              "demo_limitation",
+              "technical_failure"
+            ],
+            "title": "Code"
+          },
+          "detail": {
+            "type": "string",
+            "maxLength": 3000,
+            "minLength": 1,
+            "title": "Detail"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "code",
+          "detail"
+        ],
+        "title": "CaseIssue"
+      },
+      "CaseSummary": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "workflow": {
+            "type": "string",
+            "enum": [
+              "research",
+              "legacy"
+            ],
+            "title": "Workflow"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "demo",
+              "live"
+            ],
+            "title": "Mode"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "queue": {
+            "type": "string",
+            "enum": [
+              "my_decisions",
+              "missing_information",
+              "agents_working",
+              "failed_jobs",
+              "drafts_ready"
+            ],
+            "title": "Queue"
+          },
+          "recommended_tracks": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Recommended Tracks"
+          },
+          "responsible_role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Responsible Role"
+          },
+          "blocker": {
+            "type": "string",
+            "title": "Blocker"
+          },
+          "issues": {
+            "items": {
+              "$ref": "#/components/schemas/CaseIssue"
+            },
+            "type": "array",
+            "title": "Issues"
+          },
+          "last_activity": {
+            "type": "string",
+            "title": "Last Activity"
+          },
+          "next_action": {
+            "type": "string",
+            "title": "Next Action"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "review_research",
+              "review_legacy",
+              "refresh_research",
+              "retry",
+              "monitor",
+              "open_drafts"
+            ],
+            "title": "Action"
+          },
+          "due_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due At"
+          },
+          "profile_version": {
+            "type": "integer",
+            "title": "Profile Version",
+            "default": 1
+          },
+          "active_assessment_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Assessment Id"
+          },
+          "assessment_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assessment Version"
+          },
+          "is_outdated": {
+            "type": "boolean",
+            "title": "Is Outdated",
+            "default": false
+          },
+          "open_questions": {
+            "items": {
+              "$ref": "#/components/schemas/InboxQuestion"
+            },
+            "type": "array",
+            "title": "Open Questions"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "workflow",
+          "mode",
+          "status",
+          "queue",
+          "recommended_tracks",
+          "responsible_role",
+          "blocker",
+          "issues",
+          "last_activity",
+          "next_action",
+          "action",
+          "due_at"
+        ],
+        "title": "CaseSummary"
       },
       "CheckRequest": {
         "properties": {
@@ -408,6 +1217,237 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "InboxQuestion": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "education",
+              "subject_credits",
+              "experience",
+              "languages",
+              "career_goals",
+              "location_preferences",
+              "funding",
+              "offer_details"
+            ],
+            "title": "Category"
+          },
+          "question": {
+            "type": "string",
+            "title": "Question"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "category",
+          "question"
+        ],
+        "title": "InboxQuestion"
+      },
+      "QuestionAnswerRequest": {
+        "properties": {
+          "answer_text": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer Text"
+          },
+          "mark_unknown": {
+            "type": "boolean",
+            "title": "Mark Unknown",
+            "default": false
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "education",
+                  "subject_credits",
+                  "experience",
+                  "languages",
+                  "career_goals",
+                  "location_preferences",
+                  "funding",
+                  "offer_details"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 160
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "origin": {
+            "type": "string",
+            "enum": [
+              "cv_intake",
+              "candidate_statement",
+              "consultant_note",
+              "verified_document",
+              "question_answer"
+            ],
+            "title": "Origin",
+            "default": "question_answer"
+          },
+          "recorded_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorded Date"
+          },
+          "verification_state": {
+            "type": "string",
+            "enum": [
+              "unknown",
+              "self_reported",
+              "verified_document"
+            ],
+            "title": "Verification State",
+            "default": "self_reported"
+          },
+          "source_quote": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Quote"
+          },
+          "supersedes_fact_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supersedes Fact Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "QuestionAnswerRequest"
+      },
+      "ReassessRequest": {
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "expected_profile_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Profile Version"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ReassessRequest"
+      },
+      "ResearchApproval": {
+        "properties": {
+          "option_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 10,
+            "minItems": 1,
+            "title": "Option Ids"
+          },
+          "acknowledge_uncertainty": {
+            "type": "boolean",
+            "title": "Acknowledge Uncertainty"
+          },
+          "review_note": {
+            "type": "string",
+            "maxLength": 3000,
+            "minLength": 10,
+            "title": "Review Note"
+          },
+          "assessment_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assessment Id"
+          },
+          "profile_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profile Version"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "option_ids",
+          "acknowledge_uncertainty",
+          "review_note"
+        ],
+        "title": "ResearchApproval"
       },
       "ValidationError": {
         "properties": {

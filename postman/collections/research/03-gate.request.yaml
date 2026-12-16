@@ -1,0 +1,16 @@
+$kind: http-request
+name: Unverified approval is blocked
+order: 3000
+method: POST
+url: '{{baseUrl}}/candidates/{{cid}}/research/approve'
+headers:
+  - key: Content-Type
+    value: application/json
+body:
+  type: json
+  content: '{"option_ids":["invented"],"acknowledge_uncertainty":true,"review_note":"Synthetic bypass attempt must fail."}'
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |
+      pm.test('Approval blocked', () => pm.response.to.have.status(409));

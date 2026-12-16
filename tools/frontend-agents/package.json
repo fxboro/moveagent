@@ -1,0 +1,14 @@
+{
+  "name": "moveagent-frontend-agent-tools",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Development-only web guidance and Chrome diagnostics",
+  "scripts": {
+    "guidance": "modern-web-guidance",
+    "devtools": "chrome-devtools-mcp"
+  },
+  "devDependencies": {
+    "chrome-devtools-mcp": "1.15.0",
+    "modern-web-guidance": "1.0.3"
+  }
+}

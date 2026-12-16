@@ -1,0 +1,5 @@
+{
+  "openapi": "3.0.3",
+  "info": {"title": "OpenAI loop transport fixture", "version": "1.0.0", "description": "Minimal local test contract for the chat completions path used by MoveAgent. Not a complete provider specification."},
+  "paths": {"/v1/chat/completions": {"post": {"operationId": "createChatCompletion", "responses": {"200": {"description": "Tool call response"}, "429": {"description": "Rate limited"}, "500": {"description": "Provider error"}}}}}
+}

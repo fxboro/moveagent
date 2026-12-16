@@ -1,0 +1,27 @@
+$kind: http-request
+name: Read lightweight case inbox
+order: 2500
+method: GET
+url: '{{baseUrl}}/case-inbox'
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |
+      pm.test('Inbox available', () => pm.response.to.have.status(200));
+      const body = pm.response.json();
+      pm.test('Queue counts reconcile', () => {
+        const count = Object.values(body.counts).reduce((total, value) => total + value, 0);
+        pm.expect(count).to.eql(body.cases.length);
+      });
+      pm.test('Summary excludes sensitive bodies', () => {
+        pm.expect(pm.response.text()).not.to.include('raw_cv_text');
+        pm.expect(pm.response.text()).not.to.include('"excerpt"');
+        pm.expect(pm.response.text()).not.to.include('"content"');
+      });
+      pm.test('Each case has one actionable target', () => {
+        body.cases.forEach(caseItem => {
+          pm.expect(caseItem.queue).to.be.a('string');
+          pm.expect(caseItem.action).to.be.a('string');
+          pm.expect(caseItem.blocker).to.be.a('string');
+        });
+      });

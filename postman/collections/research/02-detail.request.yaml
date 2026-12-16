@@ -1,0 +1,14 @@
+$kind: http-request
+name: Demo cannot fabricate verified research
+order: 2000
+method: GET
+url: '{{baseUrl}}/candidates/{{cid}}'
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |
+      pm.test('Detail available', () => pm.response.to.have.status(200));
+      const body = pm.response.json();
+      pm.test('Demo stops for review', () => pm.expect(body.current_status).to.eql('needs_review'));
+      pm.test('No fabricated evidence', () => pm.expect(body.research.evidence).to.have.length(0));
+      pm.test('Mixed route plan exists', () => pm.expect(body.research.plan.recommendations.length).to.be.above(1));

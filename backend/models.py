@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from sqlalchemy import Column, Integer, String, Text, ForeignKey, Boolean
+from sqlalchemy import Column, Integer, String, Text, ForeignKey, Boolean, UniqueConstraint
 from .database import Base
 
 def now():
@@ -14,6 +14,10 @@ class Candidate(Base):
     current_status = Column(String, default='queued', nullable=False)
     mode = Column(String, nullable=False)
     error = Column(Text)
+    responsible_role = Column(String)
+    due_at = Column(String)
+    profile_version = Column(Integer, default=1, nullable=False)
+    active_run_id = Column(Integer)
     created_at = Column(String, default=now)
 
 class OpportunityScore(Base):
@@ -41,6 +45,7 @@ class GeneratedDossier(Base):
     __tablename__ = 'generated_dossiers'
     id = Column(Integer, primary_key=True)
     candidate_id = Column(Integer, ForeignKey('candidates.id'))
+    run_id = Column(Integer, ForeignKey('research_runs.id'))
     document_type = Column(String)
     content = Column(Text)
     is_approved_by_human = Column(Boolean, default=False)
@@ -63,3 +68,118 @@ class RegulatoryCheck(Base):
     note = Column(Text)
     verified = Column(Boolean, default=False)
     checked_at = Column(String, default=now)
+
+
+class ResearchRun(Base):
+    __tablename__ = 'research_runs'
+    id = Column(Integer, primary_key=True)
+    candidate_id = Column(Integer, ForeignKey('candidates.id'), nullable=False, index=True)
+    version = Column(Integer, default=1, nullable=False)
+    profile_version = Column(Integer, default=1, nullable=False)
+    status = Column(String, default='queued', nullable=False)
+    mode = Column(String)
+    error = Column(Text)
+    is_outdated = Column(Boolean, default=False, nullable=False)
+    outdated_reason = Column(Text)
+    superseded_by_run_id = Column(Integer)
+    approved_profile_version = Column(Integer)
+    stage = Column(String, default='plan', nullable=False)
+    plan = Column(Text)
+    proposals = Column(Text)
+    verification = Column(Text)
+    approved_ids = Column(Text)
+    review_note = Column(Text)
+    steps = Column(Integer, default=0, nullable=False)
+    tokens = Column(Integer, default=0, nullable=False)
+    elapsed_seconds = Column(Integer, default=0, nullable=False)
+    created_at = Column(String, default=now)
+
+
+class CandidateFact(Base):
+    __tablename__ = 'candidate_facts'
+    id = Column(Integer, primary_key=True)
+    candidate_id = Column(Integer, ForeignKey('candidates.id'), nullable=False, index=True)
+    category = Column(String, nullable=False)
+    label = Column(String, nullable=False)
+    value = Column(Text)
+    origin = Column(String, nullable=False)
+    recorded_date = Column(String, default=now, nullable=False)
+    verification_state = Column(String, default='unknown', nullable=False)
+    source_quote = Column(Text)
+    version = Column(Integer, default=1, nullable=False)
+    supersedes_id = Column(Integer, ForeignKey('candidate_facts.id'))
+    superseded_by_id = Column(Integer, ForeignKey('candidate_facts.id'))
+    profile_version = Column(Integer, default=1, nullable=False)
+    created_at = Column(String, default=now, nullable=False)
+
+
+class CaseTimelineEvent(Base):
+    __tablename__ = 'case_timeline'
+    id = Column(Integer, primary_key=True)
+    candidate_id = Column(Integer, ForeignKey('candidates.id'), nullable=False, index=True)
+    assessment_id = Column(Integer, ForeignKey('research_runs.id'))
+    profile_version = Column(Integer, default=1, nullable=False)
+    event_type = Column(String, nullable=False)
+    actor = Column(String, nullable=False)
+    summary = Column(Text, nullable=False)
+    details = Column(Text)
+    created_at = Column(String, default=now, nullable=False)
+
+
+class CaseQuestion(Base):
+    __tablename__ = 'case_questions'
+    id = Column(Integer, primary_key=True)
+    candidate_id = Column(Integer, ForeignKey('candidates.id'), nullable=False, index=True)
+    assessment_id = Column(Integer, ForeignKey('research_runs.id'))
+    category = Column(String, nullable=False, default='education')
+    question = Column(Text, nullable=False)
+    status = Column(String, default='open', nullable=False)
+    answer_text = Column(Text)
+    linked_fact_id = Column(Integer, ForeignKey('candidate_facts.id'))
+    answered_at = Column(String)
+    created_at = Column(String, default=now, nullable=False)
+
+
+class AgentCheckpoint(Base):
+    __tablename__ = 'agent_checkpoints'
+    __table_args__ = (UniqueConstraint('run_id', 'stage'),)
+    id = Column(Integer, primary_key=True)
+    run_id = Column(Integer, ForeignKey('research_runs.id'), nullable=False)
+    stage = Column(String, nullable=False)
+    messages = Column(Text, nullable=False)
+    result = Column(Text)
+
+
+class SourceDocument(Base):
+    __tablename__ = 'source_documents'
+    id = Column(Integer, primary_key=True)
+    run_id = Column(Integer, ForeignKey('research_runs.id'), nullable=False)
+    url = Column(Text, nullable=False)
+    title = Column(Text, nullable=False)
+    content = Column(Text, nullable=False)
+    content_hash = Column(String, nullable=False)
+    retrieved_at = Column(String, default=now, nullable=False)
+    method = Column(String, nullable=False)
+
+
+class Evidence(Base):
+    __tablename__ = 'evidence'
+    id = Column(Integer, primary_key=True)
+    run_id = Column(Integer, ForeignKey('research_runs.id'), nullable=False)
+    document_id = Column(Integer, ForeignKey('source_documents.id'), nullable=False)
+    claim = Column(Text, nullable=False)
+    excerpt = Column(Text, nullable=False)
+    created_at = Column(String, default=now)
+
+
+class ToolExecution(Base):
+    __tablename__ = 'tool_executions'
+    __table_args__ = (UniqueConstraint('run_id', 'stage', 'call_id'),)
+    id = Column(Integer, primary_key=True)
+    run_id = Column(Integer, ForeignKey('research_runs.id'), nullable=False)
+    stage = Column(String, nullable=False)
+    call_id = Column(String, nullable=False)
+    name = Column(String, nullable=False)
+    arguments = Column(Text, nullable=False)
+    result = Column(Text)
+    created_at = Column(String, default=now)
