@@ -44,6 +44,62 @@ is nullable; clients display null as `Unassigned`. Next-action codes are
 - `POST /candidates/{id}/questions/{qid}/answer` (`200`) resolves an open missing-information question for `{id}` and records or supersedes the linked fact.
 - `GET /candidates/{id}/assessments/compare` returns `facts_changed`, tracks/options/eligibility diffs, and explicit `recheck_items` between two assessments belonging to `{id}` (`404` for cross-candidate IDs). `GET /candidates/{id}/export/{pdf|docx}` accepts optional `?assessment_id={run_id}`.
 
+### Chief of Staff and departments (Phase 3)
+
+New research intake and versioned reassessment now enqueue persisted assignments
+before waking one bounded local worker. Candidate, profile and assessment identifiers
+are unchanged. Existing research without assignments and the separate legacy workflow
+keep their existing paths; historical records are not automatically dispatched.
+
+| Method | Path | Contract |
+|---|---|---|
+| GET | /departments | Exactly nine registry entries with permissions, enabled state, owner, queue metrics and dispatcher state |
+| GET | /departments/{department_id} | Role, assignments and ordered assignment events; 404 for an unknown role |
+| POST | /dispatch/control | `{"action":"pause"}` or `{"action":"resume"}`; persisted state, 200; resume wakes the worker |
+| POST | /candidates/{cid}/assignments | Repeat-safe dispatch for the current unchanged queued assessment; 202 with the existing/new assignment; 404/409 |
+| POST | /assignments/{assignment_id}/actions | `{"action":"retry"}`, `{"action":"resume"}` or `{"action":"cancel"}`; 200 or 404/409 |
+
+These are trusted local director APIs, not model tools. There is no public-user
+authentication. In-process agent execution is explicitly forbidden from invoking
+director controls (403). Do not expose the API or frontend proxy beyond loopback.
+Extra action payload fields, including actor or permission overrides, are rejected (422).
+
+Assignments contain `owner`, objective, candidate/business scope, mode, assessment
+and profile version, permitted fact/evidence IDs, dependencies, priority, nullable due
+date, shared budget ceilings, state, attempts/limit, result, blocker, next action and
+timestamps. Leases/tokens and raw candidate/source bodies are not API output.
+`can_retry` and `can_resume` reflect state, current scope, remaining attempts and budget.
+Completed QA with missing information requires versioned reassessment, not replay of
+its final checkpoint. `active_count` counts queued/running work; `blocked_count`
+counts blocked/failed/waiting-for-information work. Oldest pending includes human review.
+
+States and legal transitions:
+
+- queued -> running, blocked, cancelled
+- running -> queued (expired lease), completed, waiting_for_information,
+  waiting_for_review, blocked, failed, cancelled
+- blocked / waiting_for_information / failed -> queued (eligible director continuation), cancelled
+- waiting_for_review -> completed (existing director approval/rejection gate), cancelled
+- completed / cancelled -> no further transitions
+
+Each assessment has at most one assignment per department. Claims, scope validation,
+lease renewal and writes are SQLite-serialized. Research and QA share the existing
+36-step/100,000-token/600-second assessment ceiling, original transcripts and receipts;
+three attempts per assignment and 18 claims per wake are the additional bounds.
+Pause prevents new claims, lets already running work finish, and preserves results.
+After restart use Resume dispatch or Check pending work; expired leases are recovered
+on the next wake, never by starting a second persistent service. Stale workers cannot
+write tools, checkpoints, results or current case state.
+
+An assignment handoff also appends a candidate timeline event referencing its own
+assessment/profile. Research completes before QA is queued. QA requests a director
+decision without approving; the existing freshness, provenance, uncertainty and
+approval checks remain authoritative. Approval waits for the persisted QA handoff.
+Business scope is reserved separately with no candidate, assessment, fact or evidence
+references; Business Development is planned and receives no work in this phase.
+
+See [Phase 3 handoff](phase-3-coordination.md) for reproduction and rollback.
+
 The routes below remain available. The ten-match rules apply only to legacy candidates.
 
 | Method | Path | Result |

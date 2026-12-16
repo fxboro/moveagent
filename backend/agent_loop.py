@@ -29,6 +29,17 @@ Keep output concise. At most ten distinct options across the recommended tracks.
 
 
 def run_loop(run_id, stage, instruction, payload, schema, tools, allowed, client=None):
+    from .assignment_scope import CURRENT_ASSIGNMENT
+    scope = CURRENT_ASSIGNMENT.get()
+    if scope is not None:
+        from .models import DepartmentAssignment
+        from .departments import REGISTRY
+        with SessionLocal() as db:
+            assignment = db.get(DepartmentAssignment, scope[0])
+            role = REGISTRY[assignment.department_id]
+            stages = ('plan', 'research') if role['handler'] == 'research' else ('verify',)
+            if run_id != assignment.assessment_id or stage not in stages or not set(allowed) <= set(role['allowed_tools']):
+                raise RuntimeError('Stage or tool permissions exceed the assignment contract')
     with SessionLocal() as db:
         checkpoint = db.scalar(select(AgentCheckpoint).where(AgentCheckpoint.run_id == run_id, AgentCheckpoint.stage == stage))
         if checkpoint and checkpoint.result:

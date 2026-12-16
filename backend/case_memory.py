@@ -116,6 +116,10 @@ def mark_active_run_outdated(db, candidate: Candidate, reason: str):
     if run.profile_version < candidate.profile_version and not run.superseded_by_run_id:
         run.is_outdated = True
         run.outdated_reason = reason
+        from .models import DepartmentAssignment
+        coordinated = db.scalar(select(DepartmentAssignment.id).where(DepartmentAssignment.assessment_id == run.id))
+        if coordinated and candidate.current_status in ('queued', 'researching', 'verifying'):
+            candidate.current_status = run.status = 'needs_review'
         append_timeline(
             db,
             candidate.id,
@@ -343,6 +347,15 @@ def facts_at_profile_version(db, candidate_id: int, profile_version: int | None 
             .order_by(CandidateFact.id)
         )
     )
+    from .assignment_scope import CURRENT_ASSIGNMENT
+    scope = CURRENT_ASSIGNMENT.get()
+    if scope is not None:
+        from .models import DepartmentAssignment
+        assignment = db.get(DepartmentAssignment, scope[0])
+        if candidate_id != assignment.candidate_id or profile_version != assignment.profile_version:
+            raise RuntimeError('Candidate facts exceed the assignment case/profile boundary')
+        permitted = set(json.loads(assignment.fact_ids))
+        all_facts = [fact for fact in all_facts if fact.id in permitted]
     if profile_version is None:
         return [f for f in all_facts if f.superseded_by_id is None]
     by_id = {f.id: f for f in all_facts}

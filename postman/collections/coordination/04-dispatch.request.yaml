@@ -1,0 +1,20 @@
+$kind: http-request
+order: 4000
+method: POST
+url: '{{baseUrl}}/candidates/{{cid}}/assignments'
+scripts:
+  - type: beforeRequest
+    language: text/javascript
+    code: |-
+      if (pm.collectionVariables.get('safeDemo') !== 'true') pm.execution.skipRequest();
+  - type: afterResponse
+    language: text/javascript
+    code: |-
+      pm.test('Current assignment returned', () => pm.response.to.have.status(202));
+      const task = pm.response.json();
+      pm.collectionVariables.set('taskId', String(task.id));
+      pm.test('Paused task remains queued and scoped', () => {
+        pm.expect(task.state).to.eql('queued');
+        pm.expect(String(task.assessment_id)).to.eql(pm.collectionVariables.get('rid'));
+        pm.expect(task.scope).to.eql('candidate');
+      });

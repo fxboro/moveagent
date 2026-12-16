@@ -1,0 +1,16 @@
+$kind: http-request
+order: 7000
+method: GET
+url: '{{baseUrl}}/departments'
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |-
+      pm.test('Exactly nine accountable departments', () => {
+        pm.response.to.have.status(200);
+        pm.expect(pm.response.json().departments).to.have.lengthOf(9);
+      });
+      pm.test('Only implemented roles are enabled', () => {
+        pm.expect(pm.response.json().departments.filter(d => d.enabled).map(d => d.id).sort())
+          .to.eql(['quality_assurance','university_placement']);
+      });

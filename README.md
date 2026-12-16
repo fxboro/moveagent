@@ -34,7 +34,7 @@ To enable live specialists, set `AGENT_MODE=live` and `OPENAI_API_KEY` in `backe
 1. Start in the case inbox. Filter My decisions, Missing information, Agents working, Failed jobs or Drafts ready; search all case summaries without loading every profile body. Candidate portfolio uses the same searchable all-case view, and Document studio lists completed drafts.
 2. Add a name, German level and extracted CV/transcript text (or a `.txt` file).
 3. Review the orchestrator's recommended routes, combinations and missing facts. The specialist researches those tracks with official sources.
-4. Inspect source excerpts, candidate facts and verification results. Select supported options, acknowledge uncertainty and record a review note to release drafting. Unsupported options stay blocked. Retry resumes failed research; fresh research replaces current artifacts and renews the budget.
+4. Inspect source excerpts, candidate facts and verification results. Select supported options, acknowledge uncertainty and record a review note to release drafting. Unsupported options stay blocked. Retry resumes unchanged failed checkpoints; versioned reassessment preserves historical artifacts and approvals with a separate budget.
 5. Review route-specific letters or preparation notes and an enquiry email. Export as watermarked PDF or editable DOCX. Nothing is sent or submitted externally.
 6. Run on-demand Anabin, ZAB or migration portal checks. These report reachability and direct you to manual review, not an automatic recognition determination.
 
@@ -45,10 +45,18 @@ double-count a case. Legacy ten-choice approval remains in its original componen
 
 ## Database migration
 
+Phase 3 adds a **Departments** view beside the existing inbox. The Chief of Staff
+persists research assignments, evidence handoffs to QA and director decision
+requests. University Placement (the existing mixed-route specialist adapter) and QA
+are operational; the other seven roles are planned. Pause/resume, bounded retries
+and handoff inspection do not bypass approvals. See the [Phase 3 handoff](docs/phase-3-coordination.md)
+for contracts, recovery, isolated demonstrations, rollback and limitations.
+
 On startup, `backend/migrations.py` idempotently applies:
 
 1. `upgrade_case_inbox`: adds nullable `responsible_role` and `due_at` columns to `candidates`.
 2. `upgrade_candidate_memory`: adds `profile_version` and `active_run_id` to `candidates`, `run_id` to `generated_dossiers`, removes the single-run `UNIQUE(candidate_id)` constraint on `research_runs` (adding version/outdated/superseding columns while preserving all existing rows and IDs), and creates `candidate_facts`, `case_timeline` and `case_questions`.
+3. `upgrade_department_coordination`: adds `department_assignments`, `assignment_events` and `dispatch_control`. No existing record or approval is rewritten and no historical assessment is automatically dispatched.
 
 Existing records are preserved intact. Back up `backend/premium_consultancy.db` before changing application versions.
 

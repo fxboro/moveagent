@@ -59,11 +59,21 @@ def validate_routes(plan, proposal):
 
 
 def evidence_records(db, run_id):
+    from .assignment_scope import CURRENT_ASSIGNMENT
+    from .models import DepartmentAssignment
+    scope = CURRENT_ASSIGNMENT.get()
+    permitted = None
+    if scope is not None:
+        assignment = db.get(DepartmentAssignment, scope[0])
+        if run_id != assignment.assessment_id:
+            raise RuntimeError('Evidence exceeds the assignment assessment boundary')
+        if assignment.department_id == 'quality_assurance':
+            permitted = set(json.loads(assignment.evidence_ids))
     rows = db.execute(select(Evidence, SourceDocument).join(SourceDocument, Evidence.document_id == SourceDocument.id)
                       .where(Evidence.run_id == run_id, SourceDocument.run_id == run_id)).all()
     return [{'id': e.id, 'claim': e.claim, 'excerpt': e.excerpt, 'url': d.url, 'title': d.title,
              'retrieved_at': d.retrieved_at, 'content_hash': d.content_hash, 'method': d.method}
-            for e, d in rows]
+            for e, d in rows if permitted is None or e.id in permitted]
 
 
 def verify_mechanically(db, run, candidate, proposal, report):
@@ -126,7 +136,7 @@ def _fail_run(cid, rid, exc):
         db.commit()
 
 
-def process_research_candidate(cid, run_id=None, expected_profile_version=None):
+def process_research_candidate(cid, run_id=None, expected_profile_version=None, stop_after_research=False):
     rid = run_id
     try:
         with SessionLocal() as db:
@@ -204,45 +214,84 @@ def process_research_candidate(cid, run_id=None, expected_profile_version=None):
                 sources = evidence_records(db, rid)
                 verify_facts = authorized_facts_for_stage(db, cid, 'verify', profile_version)
                 db.commit()
+            if stop_after_research:
+                return
             report = run_loop(rid, 'verify', 'Independently verify every option requirement exactly once. Check that the supplied source excerpts actually support the entire claim and apply to the stated programme/authority/track, not merely a related topic. Mark unsupported or contradictory claims explicitly. Identify missing requirements and limitations. Source support never proves candidate eligibility. Do not rubber-stamp specialist conclusions.',
                 {'profile': {**base_profile, 'authorized_facts': verify_facts}, 'proposal': proposal.model_dump(), 'evidence': sources}, VerificationReport, tools,
                 ('read_evidence', 'compare_requirements', 'request_human_review'))
         validate_routes(plan, proposal)
-        with SessionLocal() as db:
-            candidate, run = db.get(Candidate, cid), db.get(ResearchRun, rid)
-            verification = verify_mechanically(db, run, candidate, proposal, report)
-            run.plan, run.proposals, run.verification = plan.model_dump_json(), proposal.model_dump_json(), json.dumps(verification)
-            run.stage = 'review'
-            final_status = 'awaiting_approval' if verification['eligible_option_ids'] else 'needs_review'
-            run.status = final_status
-            calls = list(db.scalars(select(ToolExecution).where(ToolExecution.run_id == rid).order_by(ToolExecution.id)))
-            tool_questions = [
-                json.loads(c.arguments).get('question', '')
-                for c in calls
-                if c.name == 'request_human_review' and c.result and not json.loads(c.result).get('error')
-            ]
-            sync_assessment_questions(db, cid, rid, [*plan.missing_profile_information, *tool_questions])
-            if candidate.profile_version != run.profile_version:
-                run.is_outdated = True
-                run.outdated_reason = 'Candidate facts changed while this assessment was running. Request reassessment.'
-            if candidate.active_run_id == rid:
-                existing_score = db.scalar(select(OpportunityScore).where(OpportunityScore.candidate_id == cid))
-                s = plan.scores
-                if existing_score:
-                    existing_score.direct_work = s.direct_work_score
-                    existing_score.masters_score = s.masters_placement_score
-                    existing_score.bachelors_score = s.bachelors_placement_score
-                    existing_score.ausbildung_score = s.ausbildung_placement_score
-                    existing_score.monetization_strategy = s.strategic_monetization_flag
-                else:
-                    db.add(OpportunityScore(candidate_id=cid, direct_work=s.direct_work_score, masters_score=s.masters_placement_score,
-                        bachelors_score=s.bachelors_placement_score, ausbildung_score=s.ausbildung_placement_score, monetization_strategy=s.strategic_monetization_flag))
-                candidate.current_status = final_status
-                log(db, cid, 'Evidence verifier', f"Assessment v{run.version}: {len(verification['eligible_option_ids'])} options passed source checks. Human approval is required; eligibility remains undetermined.")
-            append_timeline(db, cid, 'assessment_ready', 'Evidence verifier', f"Assessment v{run.version} finished ({final_status.replace('_', ' ')}): {len(verification['eligible_option_ids'])} source-supported option(s).", assessment_id=rid, profile_version=run.profile_version)
-            db.commit()
+        if stop_after_research:
+            with SessionLocal() as db:
+                run = db.get(ResearchRun, rid)
+                run.plan, run.proposals = plan.model_dump_json(), proposal.model_dump_json()
+                run.stage, run.status = 'verify', 'verifying'
+                db.get(Candidate, cid).current_status = 'verifying'
+                db.commit()
+            return
+        finish_verification(cid, rid, plan, proposal, report)
     except Exception as exc:
         _fail_run(cid, rid, exc)
+
+
+def verify_research_candidate(cid, rid):
+    with SessionLocal() as db:
+        candidate, run = db.get(Candidate, cid), db.get(ResearchRun, rid)
+        plan = RoutePlan.model_validate_json(run.plan)
+        proposal = ResearchProposal.model_validate_json(run.proposals)
+        profile = {
+            'name': candidate.name, 'cv': candidate.raw_cv_text,
+            'german_level': candidate.language_level, 'profile_version': run.profile_version,
+            'authorized_facts': authorized_facts_for_stage(db, cid, 'verify', run.profile_version),
+        }
+        sources = evidence_records(db, rid)
+        tools = ResearchTools(rid, profile, fact_sources=authorized_quote_sources(db, cid, run.profile_version))
+        execution_mode = run.mode or candidate.mode
+    if execution_mode == 'demo':
+        report = VerificationReport(reviews=[], limitations=proposal.limitations)
+    else:
+        report = run_loop(
+            rid, 'verify',
+            'Independently verify every option requirement exactly once. Check exact source support, applicability, freshness, contradictions and missing facts. Source support never proves eligibility. Request director review; never approve.',
+            {'profile': profile, 'proposal': proposal.model_dump(), 'evidence': sources},
+            VerificationReport, tools, ('read_evidence', 'compare_requirements', 'request_human_review'),
+        )
+    finish_verification(cid, rid, plan, proposal, report)
+
+
+def finish_verification(cid, rid, plan, proposal, report):
+    with SessionLocal() as db:
+        candidate, run = db.get(Candidate, cid), db.get(ResearchRun, rid)
+        verification = verify_mechanically(db, run, candidate, proposal, report)
+        run.plan, run.proposals, run.verification = plan.model_dump_json(), proposal.model_dump_json(), json.dumps(verification)
+        run.stage = 'review'
+        final_status = 'awaiting_approval' if verification['eligible_option_ids'] else 'needs_review'
+        run.status = final_status
+        calls = list(db.scalars(select(ToolExecution).where(ToolExecution.run_id == rid).order_by(ToolExecution.id)))
+        tool_questions = [
+            json.loads(c.arguments).get('question', '')
+            for c in calls
+            if c.name == 'request_human_review' and c.result and not json.loads(c.result).get('error')
+        ]
+        sync_assessment_questions(db, cid, rid, [*plan.missing_profile_information, *tool_questions])
+        if candidate.profile_version != run.profile_version:
+            run.is_outdated = True
+            run.outdated_reason = 'Candidate facts changed while this assessment was running. Request reassessment.'
+        if candidate.active_run_id == rid:
+            existing_score = db.scalar(select(OpportunityScore).where(OpportunityScore.candidate_id == cid))
+            s = plan.scores
+            if existing_score:
+                existing_score.direct_work = s.direct_work_score
+                existing_score.masters_score = s.masters_placement_score
+                existing_score.bachelors_score = s.bachelors_placement_score
+                existing_score.ausbildung_score = s.ausbildung_placement_score
+                existing_score.monetization_strategy = s.strategic_monetization_flag
+            else:
+                db.add(OpportunityScore(candidate_id=cid, direct_work=s.direct_work_score, masters_score=s.masters_placement_score,
+                    bachelors_score=s.bachelors_placement_score, ausbildung_score=s.ausbildung_placement_score, monetization_strategy=s.strategic_monetization_flag))
+            candidate.current_status = final_status
+            log(db, cid, 'Evidence verifier', f"Assessment v{run.version}: {len(verification['eligible_option_ids'])} options passed source checks. Human approval is required; eligibility remains undetermined.")
+        append_timeline(db, cid, 'assessment_ready', 'Evidence verifier', f"Assessment v{run.version} finished ({final_status.replace('_', ' ')}): {len(verification['eligible_option_ids'])} source-supported option(s).", assessment_id=rid, profile_version=run.profile_version)
+        db.commit()
 
 
 def eligible_now(db, run, candidate):

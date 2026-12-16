@@ -55,6 +55,189 @@
         }
       }
     },
+    "/departments": {
+      "get": {
+        "summary": "Departments",
+        "operationId": "departments_departments_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DepartmentRegistry"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/departments/{department_id}": {
+      "get": {
+        "summary": "Department",
+        "operationId": "department_departments__department_id__get",
+        "parameters": [
+          {
+            "name": "department_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Department Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DepartmentDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/dispatch/control": {
+      "post": {
+        "summary": "Dispatch Control",
+        "operationId": "dispatch_control_dispatch_control_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DispatchRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DispatchView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/candidates/{cid}/assignments": {
+      "post": {
+        "summary": "Dispatch Assessment",
+        "operationId": "dispatch_assessment_candidates__cid__assignments_post",
+        "parameters": [
+          {
+            "name": "cid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Cid"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssignmentView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/assignments/{assignment_id}/actions": {
+      "post": {
+        "summary": "Control Assignment",
+        "operationId": "control_assignment_assignments__assignment_id__actions_post",
+        "parameters": [
+          {
+            "name": "assignment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Assignment Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssignmentActionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssignmentView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/candidates/triage": {
       "post": {
         "summary": "Triage New Candidate",
@@ -788,6 +971,340 @@
         ],
         "title": "Approval"
       },
+      "AssignmentActionRequest": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "retry",
+              "resume",
+              "cancel"
+            ],
+            "title": "Action"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "title": "AssignmentActionRequest"
+      },
+      "AssignmentBudget": {
+        "properties": {
+          "max_steps": {
+            "type": "integer",
+            "title": "Max Steps"
+          },
+          "max_tokens": {
+            "type": "integer",
+            "title": "Max Tokens"
+          },
+          "max_seconds": {
+            "type": "integer",
+            "title": "Max Seconds"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "max_steps",
+          "max_tokens",
+          "max_seconds"
+        ],
+        "title": "AssignmentBudget"
+      },
+      "AssignmentEventView": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "assignment_id": {
+            "type": "integer",
+            "title": "Assignment Id"
+          },
+          "actor": {
+            "type": "string",
+            "title": "Actor"
+          },
+          "event_type": {
+            "type": "string",
+            "title": "Event Type"
+          },
+          "from_state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "queued",
+                  "running",
+                  "waiting_for_information",
+                  "waiting_for_review",
+                  "blocked",
+                  "failed",
+                  "completed",
+                  "cancelled"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From State"
+          },
+          "to_state": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "waiting_for_information",
+              "waiting_for_review",
+              "blocked",
+              "failed",
+              "completed",
+              "cancelled"
+            ],
+            "title": "To State"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "assignment_id",
+          "actor",
+          "event_type",
+          "from_state",
+          "to_state",
+          "summary",
+          "created_at"
+        ],
+        "title": "AssignmentEventView"
+      },
+      "AssignmentView": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "department_id": {
+            "type": "string",
+            "title": "Department Id"
+          },
+          "owner": {
+            "type": "string",
+            "title": "Owner"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "candidate",
+              "business"
+            ],
+            "title": "Scope"
+          },
+          "business_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Business Key"
+          },
+          "candidate_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate Id"
+          },
+          "assessment_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assessment Id"
+          },
+          "profile_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profile Version"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "demo",
+              "live"
+            ],
+            "title": "Mode"
+          },
+          "objective": {
+            "type": "string",
+            "title": "Objective"
+          },
+          "fact_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Fact Ids"
+          },
+          "evidence_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Evidence Ids"
+          },
+          "dependency_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Dependency Ids"
+          },
+          "priority": {
+            "type": "integer",
+            "title": "Priority"
+          },
+          "due_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due At"
+          },
+          "budget": {
+            "$ref": "#/components/schemas/AssignmentBudget"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "waiting_for_information",
+              "waiting_for_review",
+              "blocked",
+              "failed",
+              "completed",
+              "cancelled"
+            ],
+            "title": "State"
+          },
+          "attempts": {
+            "type": "integer",
+            "title": "Attempts"
+          },
+          "max_attempts": {
+            "type": "integer",
+            "title": "Max Attempts"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result"
+          },
+          "blocker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocker"
+          },
+          "next_action": {
+            "type": "string",
+            "title": "Next Action"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "title": "Updated At"
+          },
+          "can_retry": {
+            "type": "boolean",
+            "title": "Can Retry"
+          },
+          "can_resume": {
+            "type": "boolean",
+            "title": "Can Resume"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "department_id",
+          "owner",
+          "scope",
+          "business_key",
+          "candidate_id",
+          "assessment_id",
+          "profile_version",
+          "mode",
+          "objective",
+          "fact_ids",
+          "evidence_ids",
+          "dependency_ids",
+          "priority",
+          "due_at",
+          "budget",
+          "state",
+          "attempts",
+          "max_attempts",
+          "result",
+          "blocker",
+          "next_action",
+          "created_at",
+          "updated_at",
+          "can_retry",
+          "can_resume"
+        ],
+        "title": "AssignmentView"
+      },
       "CandidateCreate": {
         "properties": {
           "name": {
@@ -1204,6 +1721,329 @@
         "additionalProperties": false,
         "type": "object",
         "title": "CheckRequest"
+      },
+      "DepartmentDetail": {
+        "properties": {
+          "department": {
+            "$ref": "#/components/schemas/DepartmentRole"
+          },
+          "assignments": {
+            "items": {
+              "$ref": "#/components/schemas/AssignmentView"
+            },
+            "type": "array",
+            "title": "Assignments"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/AssignmentEventView"
+            },
+            "type": "array",
+            "title": "Events"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "department",
+          "assignments",
+          "events"
+        ],
+        "title": "DepartmentDetail"
+      },
+      "DepartmentRegistry": {
+        "properties": {
+          "departments": {
+            "items": {
+              "$ref": "#/components/schemas/DepartmentSummary"
+            },
+            "type": "array",
+            "maxItems": 9,
+            "minItems": 9,
+            "title": "Departments"
+          },
+          "dispatch": {
+            "$ref": "#/components/schemas/DispatchView"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "departments",
+          "dispatch"
+        ],
+        "title": "DepartmentRegistry"
+      },
+      "DepartmentRole": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "mission": {
+            "type": "string",
+            "title": "Mission"
+          },
+          "inputs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Inputs"
+          },
+          "allowed_tools": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Allowed Tools"
+          },
+          "output_contract": {
+            "type": "string",
+            "title": "Output Contract"
+          },
+          "human_decision_boundary": {
+            "type": "string",
+            "title": "Human Decision Boundary"
+          },
+          "success_measure": {
+            "type": "string",
+            "title": "Success Measure"
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "implementation": {
+            "type": "string",
+            "enum": [
+              "operational",
+              "planned"
+            ],
+            "title": "Implementation"
+          },
+          "handler": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "research",
+                  "verify"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Handler"
+          },
+          "accountable_to": {
+            "type": "string",
+            "title": "Accountable To"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "mission",
+          "inputs",
+          "allowed_tools",
+          "output_contract",
+          "human_decision_boundary",
+          "success_measure",
+          "enabled",
+          "implementation",
+          "handler",
+          "accountable_to"
+        ],
+        "title": "DepartmentRole"
+      },
+      "DepartmentSummary": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "mission": {
+            "type": "string",
+            "title": "Mission"
+          },
+          "inputs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Inputs"
+          },
+          "allowed_tools": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Allowed Tools"
+          },
+          "output_contract": {
+            "type": "string",
+            "title": "Output Contract"
+          },
+          "human_decision_boundary": {
+            "type": "string",
+            "title": "Human Decision Boundary"
+          },
+          "success_measure": {
+            "type": "string",
+            "title": "Success Measure"
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "implementation": {
+            "type": "string",
+            "enum": [
+              "operational",
+              "planned"
+            ],
+            "title": "Implementation"
+          },
+          "handler": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "research",
+                  "verify"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Handler"
+          },
+          "accountable_to": {
+            "type": "string",
+            "title": "Accountable To"
+          },
+          "active_count": {
+            "type": "integer",
+            "title": "Active Count"
+          },
+          "blocked_count": {
+            "type": "integer",
+            "title": "Blocked Count"
+          },
+          "oldest_pending_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest Pending At"
+          },
+          "last_outcome": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "queued",
+                  "running",
+                  "waiting_for_information",
+                  "waiting_for_review",
+                  "blocked",
+                  "failed",
+                  "completed",
+                  "cancelled"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Outcome"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "mission",
+          "inputs",
+          "allowed_tools",
+          "output_contract",
+          "human_decision_boundary",
+          "success_measure",
+          "enabled",
+          "implementation",
+          "handler",
+          "accountable_to",
+          "active_count",
+          "blocked_count",
+          "oldest_pending_at",
+          "last_outcome"
+        ],
+        "title": "DepartmentSummary"
+      },
+      "DispatchRequest": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "pause",
+              "resume"
+            ],
+            "title": "Action"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "title": "DispatchRequest"
+      },
+      "DispatchView": {
+        "properties": {
+          "paused": {
+            "type": "boolean",
+            "title": "Paused"
+          },
+          "worker_active": {
+            "type": "boolean",
+            "title": "Worker Active"
+          },
+          "max_workers": {
+            "type": "integer",
+            "title": "Max Workers"
+          },
+          "max_claims_per_wake": {
+            "type": "integer",
+            "title": "Max Claims Per Wake"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "paused",
+          "worker_active",
+          "max_workers",
+          "max_claims_per_wake"
+        ],
+        "title": "DispatchView"
       },
       "HTTPValidationError": {
         "properties": {

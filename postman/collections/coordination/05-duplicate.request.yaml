@@ -1,0 +1,16 @@
+$kind: http-request
+order: 5000
+method: POST
+url: '{{baseUrl}}/candidates/{{cid}}/assignments'
+scripts:
+  - type: beforeRequest
+    language: text/javascript
+    code: |-
+      if (pm.collectionVariables.get('safeDemo') !== 'true') pm.execution.skipRequest();
+  - type: afterResponse
+    language: text/javascript
+    code: |-
+      pm.test('Duplicate returns the same assignment', () => {
+        pm.response.to.have.status(202);
+        pm.expect(String(pm.response.json().id)).to.eql(pm.collectionVariables.get('taskId'));
+      });

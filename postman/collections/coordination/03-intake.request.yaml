@@ -1,0 +1,22 @@
+$kind: http-request
+order: 3000
+method: POST
+url: '{{baseUrl}}/candidates/triage'
+headers:
+  - key: Content-Type
+    value: application/json
+body:
+  type: json
+  content: |-
+    {"name":"Synthetic Phase 3 Degree","raw_cv_text":"Synthetic BSc computer science. Interested in postgraduate study in Germany.","language_level":"B1","workflow":"research"}
+scripts:
+  - type: beforeRequest
+    language: text/javascript
+    code: |-
+      if (pm.collectionVariables.get('safeDemo') !== 'true') pm.execution.skipRequest();
+  - type: afterResponse
+    language: text/javascript
+    code: |-
+      pm.test('Case accepted through existing intake', () => pm.response.to.have.status(202));
+      pm.collectionVariables.set('cid', String(pm.response.json().candidate_id));
+      pm.collectionVariables.set('rid', String(pm.response.json().assessment_id));

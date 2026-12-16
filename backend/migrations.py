@@ -2,6 +2,34 @@ from sqlalchemy import Engine, text
 
 CASE_INBOX_MIGRATION = '20261215_case_inbox_fields'
 CANDIDATE_MEMORY_MIGRATION = '20261215_candidate_memory_versioned_assessments'
+DEPARTMENT_COORDINATION_MIGRATION = '20261216_department_coordination'
+
+
+def upgrade_department_coordination(engine: Engine):
+    from .models import AssignmentEvent, DepartmentAssignment, DispatchControl
+    with engine.begin() as connection:
+        for model in (DepartmentAssignment, AssignmentEvent, DispatchControl):
+            model.__table__.create(connection, checkfirst=True)
+        connection.execute(text(
+            'INSERT OR IGNORE INTO dispatch_control (id, paused) VALUES (1, 0)'
+        ))
+        connection.execute(text(
+            'INSERT OR IGNORE INTO schema_migrations (id) VALUES (:id)'
+        ), {'id': DEPARTMENT_COORDINATION_MIGRATION})
+
+
+def downgrade_department_coordination(engine: Engine):
+    from .models import AssignmentEvent, DepartmentAssignment, DispatchControl
+    with engine.begin() as connection:
+        active = connection.execute(text(
+            "SELECT count(*) FROM department_assignments WHERE state='running'"
+        )).scalar_one()
+        if active:
+            raise RuntimeError('Stop the local worker before rolling back coordination.')
+        for model in (AssignmentEvent, DepartmentAssignment, DispatchControl):
+            model.__table__.drop(connection, checkfirst=True)
+        connection.execute(text('DELETE FROM schema_migrations WHERE id=:id'),
+                           {'id': DEPARTMENT_COORDINATION_MIGRATION})
 
 
 def _columns(connection, table):

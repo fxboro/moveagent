@@ -1,0 +1,6 @@
+$kind: collection
+name: MoveAgent local department coordination
+description: Run only against an isolated synthetic demo database; never publish case data.
+variables:
+  - key: baseUrl
+    value: http://127.0.0.1:8011

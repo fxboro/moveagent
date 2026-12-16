@@ -1,0 +1,14 @@
+$kind: http-request
+order: 1000
+method: GET
+url: '{{baseUrl}}/health'
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |-
+      pm.test('Isolated server responds', () => pm.response.to.have.status(200));
+      const demo = pm.response.json().mode === 'demo';
+      pm.collectionVariables.set('safeDemo', demo ? 'true' : 'false');
+      pm.collectionVariables.set('qaPolls', '0');
+      pm.test('Collection requires demo mode', () => pm.expect(demo).to.eql(true));
+      if (!demo) pm.execution.setNextRequest(null);

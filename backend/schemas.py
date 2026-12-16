@@ -4,6 +4,95 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 class StrictModel(BaseModel):
     model_config = ConfigDict(extra='forbid')
 
+class DispatchRequest(StrictModel):
+    action: Literal['pause', 'resume']
+
+class AssignmentActionRequest(StrictModel):
+    action: Literal['retry', 'resume', 'cancel']
+
+AssignmentState = Literal[
+    'queued', 'running', 'waiting_for_information', 'waiting_for_review',
+    'blocked', 'failed', 'completed', 'cancelled',
+]
+
+class AssignmentBudget(StrictModel):
+    max_steps: int
+    max_tokens: int
+    max_seconds: int
+
+class AssignmentView(StrictModel):
+    id: int
+    department_id: str
+    owner: str
+    scope: Literal['candidate', 'business']
+    business_key: str | None
+    candidate_id: int | None
+    assessment_id: int | None
+    profile_version: int | None
+    mode: Literal['demo', 'live']
+    objective: str
+    fact_ids: list[int]
+    evidence_ids: list[int]
+    dependency_ids: list[int]
+    priority: int
+    due_at: str | None
+    budget: AssignmentBudget
+    state: AssignmentState
+    attempts: int
+    max_attempts: int
+    result: dict | None
+    blocker: str | None
+    next_action: str
+    created_at: str
+    updated_at: str
+    can_retry: bool
+    can_resume: bool
+
+class DepartmentRole(StrictModel):
+    id: str
+    name: str
+    mission: str
+    inputs: list[str]
+    allowed_tools: list[str]
+    output_contract: str
+    human_decision_boundary: str
+    success_measure: str
+    enabled: bool
+    implementation: Literal['operational', 'planned']
+    handler: Literal['research', 'verify'] | None
+    accountable_to: str
+
+class DepartmentSummary(DepartmentRole):
+    active_count: int
+    blocked_count: int
+    oldest_pending_at: str | None
+    last_outcome: AssignmentState | None
+
+class DispatchView(StrictModel):
+    paused: bool
+    worker_active: bool
+    max_workers: int
+    max_claims_per_wake: int
+
+class DepartmentRegistry(StrictModel):
+    departments: list[DepartmentSummary] = Field(min_length=9, max_length=9)
+    dispatch: DispatchView
+
+class AssignmentEventView(StrictModel):
+    id: int
+    assignment_id: int
+    actor: str
+    event_type: str
+    from_state: AssignmentState | None
+    to_state: AssignmentState
+    summary: str
+    created_at: str
+
+class DepartmentDetail(StrictModel):
+    department: DepartmentRole
+    assignments: list[AssignmentView]
+    events: list[AssignmentEventView]
+
 class CandidateCreate(StrictModel):
     name: str = Field(min_length=1, max_length=120)
     raw_cv_text: str = Field(min_length=30, max_length=30000)

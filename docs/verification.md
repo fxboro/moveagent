@@ -1,5 +1,28 @@
 # Verification
 
+## Phase 3 — department coordination — 16 December 2026
+
+- Phase 1/2 baseline: 32 tests passed before edits; clean synchronized worktree and
+  no active Phase 2 writer found.
+- Full isolated backend suite: **41 passed, 2 skipped**. Coordination tests cover
+  duplicate dispatch, concurrent claims, lease takeover, persisted receipt recovery,
+  model approval denial, scoped evidence/tools, stale assessments, fact changes during
+  work, bounded retries/budgets, pause/restart and reversible migration.
+- Frontend typecheck and production build passed (108 kB first-load JS).
+- OpenAPI/design spec lint passed; Postman collection lint passed (8 requests,
+  0 errors/warnings). Final local synthetic collection: **9 executed requests,
+  15 assertions, 0 failures** (8 saved requests, one bounded asynchronous QA poll).
+- Browser checks at 1440 px, 390 px and 320 px: zero horizontal overflow; keyboard
+  pause/resume, department selection, handoff disclosure and case opening worked.
+  Department controls measured at least 44 px high; sampled muted contrast 6.31:1;
+  200% CSS zoom produced no overflow. Core flows also passed against the production
+  bundle, with 0 observed console errors/failing HTTP responses during the measured
+  flow. One local department-open smoke measured 826 ms including automation waits.
+- No paid calls, submissions, messages, purchases, deployment or cloud publication.
+  Original consultancy data was not used. Modern Web Guidance informed the UI.
+- See [Phase 3 handoff](phase-3-coordination.md) for changed files, migration/rollback,
+  contracts, exact reproduction, operational roles and unverified limitations.
+
 ## Phase 2 — candidate memory and safe reassessment — 15 December 2026
 
 - Isolated pytest database: **32 passed, 2 skipped**. New coverage in `backend/tests/test_candidate_memory.py` verifies:

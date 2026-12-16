@@ -142,6 +142,15 @@ class ResearchTools:
         self.fact_sources = fact_sources or []
 
     def execute(self, name, arguments):
+        from .assignment_scope import CURRENT_ASSIGNMENT
+        scope = CURRENT_ASSIGNMENT.get()
+        if scope is not None:
+            from .models import DepartmentAssignment
+            from .departments import REGISTRY
+            with SessionLocal() as db:
+                assignment = db.get(DepartmentAssignment, scope[0])
+                if self.run_id != assignment.assessment_id or name not in REGISTRY[assignment.department_id]['allowed_tools']:
+                    raise ValueError('Tool exceeds this department assignment permission')
         args = TOOL_SCHEMAS[name].model_validate(arguments).model_dump()
         return getattr(self, name)(**args)
 
@@ -255,6 +264,13 @@ class ResearchTools:
 
     def read_evidence(self, evidence_id):
         with SessionLocal() as db:
+            from .assignment_scope import CURRENT_ASSIGNMENT
+            scope = CURRENT_ASSIGNMENT.get()
+            if scope is not None:
+                from .models import DepartmentAssignment
+                assignment = db.get(DepartmentAssignment, scope[0])
+                if assignment.department_id == 'quality_assurance' and evidence_id not in json.loads(assignment.evidence_ids):
+                    raise ValueError('Evidence is outside the permitted assignment references')
             evidence = db.get(Evidence, evidence_id)
             if not evidence or evidence.run_id != self.run_id:
                 raise ValueError('Evidence does not belong to this research run')

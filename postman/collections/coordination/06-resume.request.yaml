@@ -1,0 +1,24 @@
+$kind: http-request
+order: 6000
+method: POST
+url: '{{baseUrl}}/dispatch/control'
+headers:
+  - key: Content-Type
+    value: application/json
+body:
+  type: json
+  content: |-
+    {"action":"resume"}
+scripts:
+  - type: beforeRequest
+    language: text/javascript
+    code: |-
+      if (pm.collectionVariables.get('safeDemo') !== 'true') pm.execution.skipRequest();
+  - type: afterResponse
+    language: text/javascript
+    code: |-
+      pm.test('Dispatch resumed without resetting limits', () => {
+        pm.response.to.have.status(200);
+        pm.expect(pm.response.json().paused).to.eql(false);
+        pm.expect(pm.response.json().max_workers).to.eql(1);
+      });

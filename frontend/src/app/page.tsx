@@ -21,13 +21,14 @@ import {
 } from 'lucide-react';
 import AssessmentComparisonPanel from './components/AssessmentComparison';
 import CaseInboxView from './components/CaseInbox';
+import Departments from './components/Departments';
 import CaseRecordPanel, { type AnswerPayload, type FactPayload } from './components/CaseRecord';
 import OpportunityMatrix from './components/OpportunityMatrix';
 import UniversityApproval from './components/UniversityApproval';
 import ResearchReview from './components/ResearchReview';
 import { api, type CaseInbox, type CaseSummary, type Detail } from './types';
 
-type Tab = 'overview' | 'candidates' | 'dossiers' | 'review';
+type Tab = 'overview' | 'candidates' | 'dossiers' | 'review' | 'departments';
 
 export default function CommandCenter() {
   const [inbox, setInbox] = useState<CaseInbox | null>(null);
@@ -198,16 +199,19 @@ export default function CommandCenter() {
   const working = counts.agents_working;
   const navigation = [
     { id: 'overview' as const, label: 'Command center', icon: LayoutDashboard },
+    { id: 'departments' as const, label: 'Departments', icon: Radio },
     { id: 'candidates' as const, label: 'Candidate portfolio', icon: Users },
     { id: 'dossiers' as const, label: 'Document studio', icon: FileText },
   ];
-  const pageTitle = tab === 'dossiers'
+  const pageTitle = tab === 'departments' ? 'Departments' : tab === 'dossiers'
     ? 'Document studio'
     : tab === 'candidates'
       ? 'Candidate portfolio'
       : tab === 'review'
         ? 'Case review'
         : 'The command center';
+
+  useEffect(() => { document.title = `MoveAgent | ${pageTitle}`; }, [pageTitle]);
 
   return <div className="app-shell">
     <aside className="sidebar">
@@ -232,11 +236,18 @@ export default function CommandCenter() {
       </header>
       <main>
         <div className="page-heading">
-          <div><span className="eyebrow gold">PRECISION PLACEMENT. EXCEPTIONAL FUTURES.</span><h1>{pageTitle}<span className="gold">.</span></h1><p>{tab === 'overview' ? 'Start with the next decision, not a candidate dropdown.' : tab === 'review' ? 'Review the selected case, evidence and approval state.' : 'Search persisted cases without exposing profile bodies.'}</p></div>
+          <div><span className="eyebrow gold">PRECISION PLACEMENT. EXCEPTIONAL FUTURES.</span><h1>{pageTitle}<span className="gold">.</span></h1><p>{tab === 'departments' ? 'Accountable roles, persisted handoffs and director control.' : tab === 'overview' ? 'Start with the next decision, not a candidate dropdown.' : tab === 'review' ? 'Review the selected case, evidence and approval state.' : 'Search persisted cases without exposing profile bodies.'}</p></div>
           <button className="primary" onClick={() => setShowIntake(true)}><Plus size={17} /> New candidate</button>
         </div>
         {error && <div className="error" role="alert">{error}<button onClick={() => { setError(''); void refresh().catch(e => setError(e.message)); }} aria-label="Retry connection">Retry</button></div>}
         {inbox?.mode === 'demo' && <div className="demo-banner"><Sparkles size={15} /> Demonstration workspace — demo cases cannot authorize live research or drafting. Live GPT-4o requires backend configuration.</div>}
+
+        {tab === 'departments' && <Departments onOpenCase={id => {
+          setSelectedId(id);
+          setSelectedAssessmentId(null);
+          setTab('review');
+          pendingScroll.current = true;
+        }} />}
 
         {tab === 'overview' && <>
           <div className="stats">

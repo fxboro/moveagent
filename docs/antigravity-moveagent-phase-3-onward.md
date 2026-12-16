@@ -1,6 +1,6 @@
 # MoveAgent | Antigravity continuation from Phase 3
 
-Phase 1 is complete according to the operator. Phase 2 is in progress. Leave that session running. This document replaces only Phases 3 onward in the [original roadmap](antigravity-moveagent-roadmap.md). It describes intended work, not capabilities already verified.
+Phase 1 and Phase 2 were reconciled against the clean repository and their regressions passed on 16 December 2026; no active Phase 2 writer was found. Phase 3 implementation and verification are recorded in the [coordination handoff](phase-3-coordination.md). This document replaces only Phases 3 onward in the [original roadmap](antigravity-moveagent-roadmap.md). Later phases below remain intended work, not verified capabilities.
 
 After Phase 2 has finished, paste the standing brief and Phase 3 together. Then paste one phase at a time. In a new chat, include the standing brief again. Keep the existing Phase 2 completion report available.
 

@@ -1,0 +1,113 @@
+openapi: 3.0.3
+info:
+  title: MoveAgent Phase 3 coordination
+  version: 1.0.0
+  description: Local single-director API. No model tool can invoke director controls.
+servers:
+  - url: http://127.0.0.1:8011
+paths:
+  /departments:
+    get:
+      operationId: listDepartments
+      summary: Registry of exactly nine departments and persisted queue metrics
+      responses:
+        '200':
+          description: Departments and dispatcher state
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [departments, dispatch]
+                properties:
+                  departments:
+                    type: array
+                    minItems: 9
+                    maxItems: 9
+                    items:
+                      type: object
+                  dispatch:
+                    type: object
+  /departments/{department_id}:
+    parameters:
+      - name: department_id
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      operationId: getDepartment
+      summary: Permissions, assignments, budgets and ordered handoff history
+      responses:
+        '200':
+          description: Department, assignments and events; no raw CV or source bodies
+        '404':
+          description: Department not found
+  /dispatch/control:
+    post:
+      operationId: controlDispatch
+      summary: Pause new claims or resume one bounded local worker
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action]
+              properties:
+                action:
+                  type: string
+                  enum: [pause, resume]
+      responses:
+        '200':
+          description: Persisted dispatcher state; pause never discards completed work
+        '403':
+          description: Agent execution cannot authorize dispatch
+  /candidates/{cid}/assignments:
+    parameters:
+      - name: cid
+        in: path
+        required: true
+        schema:
+          type: integer
+    post:
+      operationId: dispatchAssessment
+      summary: Repeat-safe Chief of Staff dispatch of the current queued assessment
+      responses:
+        '202':
+          description: Existing or newly persisted research assignment
+        '404':
+          description: Candidate not found
+        '409':
+          description: Stale or ineligible assessment
+  /assignments/{assignment_id}/actions:
+    parameters:
+      - name: assignment_id
+        in: path
+        required: true
+        schema:
+          type: integer
+    post:
+      operationId: controlAssignment
+      summary: Director retry, resume or cancellation with legal transition checks
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action]
+              properties:
+                action:
+                  type: string
+                  enum: [retry, resume, cancel]
+      responses:
+        '200':
+          description: Updated assignment; claims and budgets are not reset
+        '403':
+          description: Agent execution cannot authorize actions
+        '404':
+          description: Assignment not found
+        '409':
+          description: Illegal transition, stale scope or exhausted retry or run budget

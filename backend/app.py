@@ -6,7 +6,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import select, update, delete
 from sqlalchemy.orm import Session
 from .database import Base, engine, get_db, SessionLocal
-from .models import Candidate, OpportunityScore, UniversityMatch, GeneratedDossier, AuditEvent, RegulatoryCheck, ResearchRun, AgentCheckpoint, ToolExecution, Evidence, SourceDocument
+from .models import Candidate, OpportunityScore, UniversityMatch, GeneratedDossier, AuditEvent, RegulatoryCheck, ResearchRun, AgentCheckpoint, ToolExecution, Evidence, SourceDocument, DepartmentAssignment, DispatchControl
 from .schemas import (
     Approval,
     CandidateCreate,
@@ -16,6 +16,12 @@ from .schemas import (
     QuestionAnswerRequest,
     ReassessRequest,
     ResearchApproval,
+    DispatchRequest,
+    AssignmentActionRequest,
+    AssignmentView,
+    DepartmentDetail,
+    DepartmentRegistry,
+    DispatchView,
 )
 from .research_workflow import process_research_candidate, draft_research_candidate, get_run, research_detail, eligible_now
 from .agents import mode, process_candidate, draft_candidate, log
@@ -30,7 +36,8 @@ from .case_memory import (
     correct_candidate_fact,
     seed_intake_memory,
 )
-from .migrations import upgrade_case_inbox, upgrade_candidate_memory
+from .migrations import upgrade_case_inbox, upgrade_candidate_memory, upgrade_department_coordination
+from . import coordination
 from .scraper import query_anabin_on_demand
 from .document_builder import compile_premium_watermarked_pdf, compile_editable_word_doc
 
@@ -39,9 +46,12 @@ async def lifespan(app):
     Base.metadata.create_all(engine)
     upgrade_case_inbox(engine)
     upgrade_candidate_memory(engine)
+    upgrade_department_coordination(engine)
     with SessionLocal() as db:
         interrupted = list(db.scalars(select(Candidate).where(Candidate.current_status.in_(['queued', 'triage', 'matching', 'approved', 'drafting', 'researching', 'verifying']))))
         for candidate in interrupted:
+            if db.scalar(select(DepartmentAssignment.id).where(DepartmentAssignment.candidate_id == candidate.id)):
+                continue
             candidate.current_status = 'failed'
             candidate.error = 'Processing interrupted by server restart. Retry to continue.'
             run = get_run(db, candidate.id)
@@ -80,6 +90,59 @@ def case_inbox(db: Session = Depends(get_db)):
     )]
     return {'mode': mode(), 'cases': cases, 'counts': counts, 'checks': checks}
 
+
+@app.get('/departments', response_model=DepartmentRegistry)
+def departments(db: Session = Depends(get_db)):
+    return coordination.list_departments(db)
+
+
+@app.get('/departments/{department_id}', response_model=DepartmentDetail)
+def department(department_id: str, db: Session = Depends(get_db)):
+    return coordination.department_detail(db, department_id)
+
+
+@app.post('/dispatch/control', response_model=DispatchView)
+def dispatch_control(payload: DispatchRequest, background: BackgroundTasks, db: Session = Depends(get_db)):
+    coordination.director_only()
+    coordination.lock(db)
+    control = db.get(DispatchControl, 1)
+    control.paused = payload.action == 'pause'
+    db.commit()
+    result = coordination.dispatch_record(db)
+    if not control.paused:
+        background.add_task(coordination.run_worker)
+    return result
+
+
+@app.post('/candidates/{cid}/assignments', status_code=202, response_model=AssignmentView)
+def dispatch_assessment(cid: int, background: BackgroundTasks, db: Session = Depends(get_db)):
+    coordination.director_only()
+    coordination.lock(db)
+    candidate = require_candidate(db, cid)
+    run = get_run(db, cid)
+    existing = db.scalar(select(DepartmentAssignment).where(
+        DepartmentAssignment.assessment_id == (run.id if run else None),
+        DepartmentAssignment.department_id == 'university_placement'))
+    if not run or (not existing and candidate.current_status != 'queued'):
+        raise HTTPException(409, 'Only the current queued research assessment can be dispatched')
+    assignment = coordination.enqueue(db, candidate, run)
+    db.commit()
+    result = coordination.assignment_record(db, assignment)
+    background.add_task(coordination.run_worker)
+    return result
+
+
+@app.post('/assignments/{assignment_id}/actions', response_model=AssignmentView)
+def control_assignment(assignment_id: int, payload: AssignmentActionRequest, background: BackgroundTasks, db: Session = Depends(get_db)):
+    coordination.director_only()
+    coordination.lock(db)
+    result = coordination.assignment_action(db, assignment_id, payload.action)
+    db.commit()
+    if payload.action != 'cancel':
+        background.add_task(coordination.run_worker)
+    return result
+
+
 @app.post('/candidates/triage', status_code=202)
 def triage_new_candidate(payload: CandidateCreate, background: BackgroundTasks, db: Session = Depends(get_db)):
     if not payload.name.strip() or not payload.raw_cv_text.strip():
@@ -102,9 +165,11 @@ def triage_new_candidate(payload: CandidateCreate, background: BackgroundTasks, 
         candidate.active_run_id = run.id
     seed_intake_memory(db, candidate, assessment_id=run.id if run else None)
     log(db, candidate.id, 'Intake', 'Candidate queued for assessment.')
+    if run:
+        coordination.enqueue(db, candidate, run)
     db.commit()
     if payload.workflow == 'research':
-        background.add_task(process_research_candidate, candidate.id, run.id, candidate.profile_version)
+        background.add_task(coordination.run_worker)
     else:
         background.add_task(process_candidate, candidate.id)
     return {'candidate_id': candidate.id, 'status': 'queued', 'assessment_id': run.id if run else None}
@@ -237,6 +302,7 @@ def compare_candidate_assessments(
 
 @app.post('/candidates/{cid}/approve', status_code=202)
 def approve(cid: int, payload: Approval, background: BackgroundTasks, db: Session = Depends(get_db)):
+    coordination.director_only()
     require_candidate(db, cid)
     if get_run(db, cid):
         raise HTTPException(409, 'Use research approval with verified option IDs')
@@ -256,10 +322,16 @@ def approve(cid: int, payload: Approval, background: BackgroundTasks, db: Sessio
 
 @app.post('/candidates/{cid}/research/approve', status_code=202)
 def approve_research(cid: int, payload: ResearchApproval, background: BackgroundTasks, db: Session = Depends(get_db)):
+    coordination.director_only()
     candidate = require_candidate(db, cid)
     run = get_run(db, cid)
     if not run or candidate.current_status != 'awaiting_approval':
         raise HTTPException(409, 'Candidate is not awaiting research approval')
+    coordinated_qa = db.scalar(select(DepartmentAssignment).where(
+        DepartmentAssignment.assessment_id == run.id,
+        DepartmentAssignment.department_id == 'quality_assurance'))
+    if coordinated_qa and coordinated_qa.state != 'waiting_for_review':
+        raise HTTPException(409, 'Wait for the persisted QA handoff before recording a decision')
     if payload.assessment_id is not None and payload.assessment_id != run.id:
         raise HTTPException(409, 'Stale assessment selection. Reload the active assessment before approving.')
     if payload.profile_version is not None and payload.profile_version != candidate.profile_version:
@@ -296,6 +368,13 @@ def approve_research(cid: int, payload: ResearchApproval, background: Background
         assessment_id=run.id,
         profile_version=candidate.profile_version,
     )
+    qa = db.scalar(select(DepartmentAssignment).where(
+        DepartmentAssignment.assessment_id == run.id,
+        DepartmentAssignment.department_id == 'quality_assurance',
+        DepartmentAssignment.state == 'waiting_for_review'))
+    if qa:
+        coordination.transition(db, qa, 'completed', 'Director recorded the decision through the existing research approval gate.', actor='Managing director')
+        qa.next_action = 'Approved options continue through the existing dossier builder; final decisions remain human.'
     db.commit()
     background.add_task(draft_research_candidate, cid, run.id, candidate.profile_version)
     return {'status': 'approved', 'assessment_id': run.id, 'profile_version': candidate.profile_version}
@@ -346,8 +425,9 @@ def _start_versioned_reassessment(cid: int, background: BackgroundTasks, db: Ses
         profile_version=candidate.profile_version,
         details={'previous_assessment_id': prev.id, 'new_assessment_id': new_run.id},
     )
+    coordination.enqueue(db, candidate, new_run)
     db.commit()
-    background.add_task(process_research_candidate, cid, new_run.id, candidate.profile_version)
+    background.add_task(coordination.run_worker)
     return {'status': 'queued', 'assessment_id': new_run.id, 'version': new_run.version, 'profile_version': candidate.profile_version}
 
 
@@ -368,6 +448,7 @@ def restart_research(cid: int, background: BackgroundTasks, db: Session = Depend
 
 @app.post('/candidates/{cid}/reject')
 def reject(cid: int, db: Session = Depends(get_db)):
+    coordination.director_only()
     candidate = require_candidate(db, cid)
     changed = db.execute(update(Candidate).where(Candidate.id == cid, Candidate.current_status == 'awaiting_approval').values(current_status='rejected'))
     if changed.rowcount != 1:
@@ -376,6 +457,13 @@ def reject(cid: int, db: Session = Depends(get_db)):
     run = get_run(db, cid)
     if run:
         run.status = 'rejected'
+        qa = db.scalar(select(DepartmentAssignment).where(
+            DepartmentAssignment.assessment_id == run.id,
+            DepartmentAssignment.department_id == 'quality_assurance',
+            DepartmentAssignment.state == 'waiting_for_review'))
+        if qa:
+            coordination.transition(db, qa, 'completed', 'Director rejected the proposed batch; drafting remains locked.', actor='Managing director')
+            qa.next_action = 'Director may request a new versioned assessment.'
         append_timeline(db, cid, 'assessment_rejected', 'Human reviewer', f'Rejected assessment v{run.version}; drafting remains locked.', assessment_id=run.id, profile_version=candidate.profile_version)
     log(db, cid, 'Human reviewer', 'Batch rejected. Drafting remains locked.')
     db.commit()
@@ -383,6 +471,8 @@ def reject(cid: int, db: Session = Depends(get_db)):
 
 @app.post('/candidates/{cid}/retry', status_code=202)
 def retry(cid: int, background: BackgroundTasks, db: Session = Depends(get_db)):
+    coordination.director_only()
+    coordination.lock(db)
     candidate = require_candidate(db, cid)
     run = get_run(db, cid)
     if run:
@@ -390,6 +480,16 @@ def retry(cid: int, background: BackgroundTasks, db: Session = Depends(get_db)):
             raise HTTPException(409, 'Only failed research can resume; request reassessment after rejection or review')
         if run.is_outdated or run.profile_version != candidate.profile_version:
             raise HTTPException(409, 'Candidate facts changed since this run failed. Request a new reassessment instead of resuming.')
+        assignment = db.scalar(select(DepartmentAssignment).where(
+            DepartmentAssignment.assessment_id == run.id,
+            DepartmentAssignment.state == 'failed').order_by(DepartmentAssignment.id.desc()))
+        if assignment and not run.approved_ids:
+            coordination.assignment_action(db, assignment.id, 'retry')
+            db.commit()
+            background.add_task(coordination.run_worker)
+            return {'status': 'queued', 'assessment_id': run.id}
+        if not run.approved_ids and db.scalar(select(DepartmentAssignment.id).where(DepartmentAssignment.assessment_id == run.id)):
+            raise HTTPException(409, 'Use Departments to recover eligible assignments or request versioned reassessment')
         approved = bool(run.approved_ids)
         if approved and run.approved_profile_version is not None and run.approved_profile_version != candidate.profile_version:
             raise HTTPException(409, 'Prior approval does not match the current profile version. Request reassessment.')

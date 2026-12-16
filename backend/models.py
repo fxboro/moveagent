@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from sqlalchemy import Column, Integer, String, Text, ForeignKey, Boolean, UniqueConstraint
+from sqlalchemy import Column, Integer, String, Text, ForeignKey, Boolean, UniqueConstraint, CheckConstraint
 from .database import Base
 
 def now():
@@ -183,3 +183,69 @@ class ToolExecution(Base):
     arguments = Column(Text, nullable=False)
     result = Column(Text)
     created_at = Column(String, default=now)
+
+
+class DepartmentAssignment(Base):
+    __tablename__ = 'department_assignments'
+    __table_args__ = (
+        UniqueConstraint('assessment_id', 'department_id'),
+        UniqueConstraint('business_key', 'department_id'),
+        CheckConstraint(
+            "(scope='candidate' AND candidate_id IS NOT NULL AND assessment_id IS NOT NULL "
+            "AND profile_version IS NOT NULL AND business_key IS NULL) OR "
+            "(scope='business' AND candidate_id IS NULL AND assessment_id IS NULL "
+            "AND profile_version IS NULL AND business_key IS NOT NULL "
+            "AND department_id='business_development' AND fact_ids='[]' AND evidence_ids='[]')",
+            name='assignment_scope_boundary',
+        ),
+        CheckConstraint(
+            "state IN ('queued','running','waiting_for_information','waiting_for_review',"
+            "'blocked','failed','completed','cancelled')", name='assignment_state',
+        ),
+        CheckConstraint("mode IN ('demo','live')", name='assignment_mode'),
+    )
+    id = Column(Integer, primary_key=True)
+    department_id = Column(String, nullable=False)
+    scope = Column(String, default='candidate', nullable=False)
+    business_key = Column(String)
+    candidate_id = Column(Integer, ForeignKey('candidates.id'), index=True)
+    assessment_id = Column(Integer, ForeignKey('research_runs.id'), index=True)
+    profile_version = Column(Integer)
+    mode = Column(String, nullable=False)
+    objective = Column(Text, nullable=False)
+    fact_ids = Column(Text, default='[]', nullable=False)
+    evidence_ids = Column(Text, default='[]', nullable=False)
+    dependency_ids = Column(Text, default='[]', nullable=False)
+    priority = Column(Integer, default=0, nullable=False)
+    due_at = Column(String)
+    budget = Column(Text, nullable=False)
+    state = Column(String, default='queued', nullable=False)
+    attempts = Column(Integer, default=0, nullable=False)
+    max_attempts = Column(Integer, default=3, nullable=False)
+    lease_token = Column(String)
+    lease_until = Column(String)
+    result = Column(Text)
+    blocker = Column(Text)
+    next_action = Column(Text, nullable=False)
+    created_at = Column(String, default=now, nullable=False)
+    updated_at = Column(String, default=now, nullable=False)
+
+
+class AssignmentEvent(Base):
+    __tablename__ = 'assignment_events'
+    id = Column(Integer, primary_key=True)
+    assignment_id = Column(Integer, ForeignKey('department_assignments.id'), nullable=False, index=True)
+    actor = Column(String, nullable=False)
+    event_type = Column(String, nullable=False)
+    from_state = Column(String)
+    to_state = Column(String, nullable=False)
+    summary = Column(Text, nullable=False)
+    created_at = Column(String, default=now, nullable=False)
+
+
+class DispatchControl(Base):
+    __tablename__ = 'dispatch_control'
+    id = Column(Integer, primary_key=True)
+    paused = Column(Boolean, default=False, nullable=False)
+    lease_token = Column(String)
+    lease_until = Column(String)

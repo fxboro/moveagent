@@ -1,0 +1,32 @@
+$kind: http-request
+order: 8000
+method: GET
+url: '{{baseUrl}}/departments/quality_assurance'
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |-
+      pm.test('QA handoff persisted', () => pm.response.to.have.status(200));
+      const body = pm.response.json();
+      const task = body.assignments.find(a => String(a.assessment_id) === pm.collectionVariables.get('rid'));
+      const polls = Number(pm.collectionVariables.get('qaPolls') || 0);
+      if ((!task || ['queued','running'].includes(task.state)) && polls < 20) {
+        pm.collectionVariables.set('qaPolls', String(polls + 1));
+        pm.execution.setNextRequest(pm.info.requestId);
+        setTimeout(() => {}, 250);
+      } else {
+        pm.collectionVariables.set('qaPolls', '0');
+        pm.test('Demo cannot approve or fabricate evidence', () => {
+          pm.expect(task.state).to.eql('waiting_for_information');
+          pm.expect(task.evidence_ids).to.eql([]);
+          pm.expect(task.result.decision_request).to.eql(true);
+        });
+        pm.test('Research dependency and director handoff are visible', () => {
+          pm.expect(task.dependency_ids.map(String)).to.include(pm.collectionVariables.get('taskId'));
+          pm.expect(body.events.some(e => e.assignment_id === task.id && e.event_type === 'waiting_for_information')).to.eql(true);
+        });
+        pm.test('Queue excludes private source bodies', () => {
+          pm.expect(pm.response.text()).not.to.include('raw_cv_text');
+          pm.expect(pm.response.text()).not.to.include('"excerpt"');
+        });
+      }
