@@ -1,5 +1,29 @@
 # Verification
 
+## Phase 4A - model gateway - 17 December 2026
+
+- Baseline: clean synchronized worktree, no other active workspace session,
+  **49 passed, 2 skipped**.
+- Final isolated backend suite: **58 passed, 2 skipped**; one pre-existing
+  Starlette/httpx deprecation warning. The two optional HTTP simulation tests
+  were also run separately against the local Postman simulation: **2 passed**.
+- Gateway integration uses a synthetic provider to exercise intake, Chief plan,
+  research with receipts, QA, the director approval gate and approved drafting.
+  Separate tests exercise legacy forced calls/drafting, demo zero-provider calls,
+  malformed responses, unsupported requests, timeout, persisted receipts and
+  budget retention, stale profiles, privacy/route blocks, explicit old-checkpoint
+  binding,     compatibility selection, changed tool grants, reused call IDs, blocked provider
+  redirects, missing credentials and migration rollback.
+- Gateway design spec and generated OpenAPI syntax lint passed; OpenAPI matches
+  `app.openapi()`. Local collection lint: one request, zero errors/warnings.
+  Local synthetic demo health collection: **1 request, 1 assertion, 0 failures**.
+  Postman was signed out; the local run succeeded without cloud publication.
+- No paid provider calls, real candidate data or working-database changes were
+  used. No UI changed, so frontend build/browser checks were not run for 4A.
+  Paid live provider behavior and a multi-provider privacy policy remain unverified
+  and unimplemented. See the [Phase 4A handoff](phase-4a-model-gateway.md) for
+  contracts, configuration, migration, rollback and exact results.
+
 ## Phase 4 - Candidate Intelligence - 16 December 2026
 
 - Phase 1-3 baseline: **41 passed, 2 skipped**, clean worktree and no active Phase 2

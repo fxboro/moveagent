@@ -2,10 +2,13 @@
 import json
 import os
 import time
-from openai import OpenAI
 from sqlalchemy import select
 from .database import SessionLocal
-from .models import ResearchRun, AgentCheckpoint, ToolExecution
+from .models import Candidate, ResearchRun, AgentCheckpoint, ModelRoutePin, ToolExecution
+from .model_gateway import (
+    GatewayError, ModelContext, ModelRequest, ModelRoute, ModelTool, ToolChoice,
+    check_route, compatibility_route, open_adapter,
+)
 from .research_tools import TOOL_SCHEMAS, DESCRIPTIONS
 
 MAX_STEPS = 36
@@ -33,27 +36,82 @@ def run_loop(run_id, stage, instruction, payload, schema, tools, allowed, client
     from .intelligence import TOOL_SCHEMAS as INTAKE_SCHEMAS, DESCRIPTIONS as INTAKE_DESCRIPTIONS
     from .assignment_scope import CURRENT_ASSIGNMENT
     scope = CURRENT_ASSIGNMENT.get()
+    department = None
+    assignment_id = None
     if scope is not None:
         from .models import DepartmentAssignment
         from .departments import REGISTRY
         with SessionLocal() as db:
             assignment = db.get(DepartmentAssignment, scope[0])
+            if assignment is None:
+                raise RuntimeError('Assignment not found')
             role = REGISTRY[assignment.department_id]
             stages = {'research': ('plan', 'research'), 'intake': ('intake', 'plan'), 'verify': ('verify',)}[role['handler']]
             if run_id != assignment.assessment_id or stage not in stages or not set(allowed) <= set(role['allowed_tools']):
                 raise RuntimeError('Stage or tool permissions exceed the assignment contract')
+            if assignment.department_id == 'candidate_intelligence' and stage == 'plan' and allowed:
+                raise RuntimeError('Chief planning cannot use Candidate Intelligence tools')
+            department = assignment.department_id
+            assignment_id = assignment.id
     with SessionLocal() as db:
+        run = db.get(ResearchRun, run_id)
+        if run is None:
+            raise RuntimeError('Assessment not found')
+        candidate = db.get(Candidate, run.candidate_id)
+        if candidate is None:
+            raise RuntimeError('Assessment candidate not found')
+        if run.is_outdated or run.profile_version != candidate.profile_version or candidate.active_run_id not in (None, run.id):
+            raise RuntimeError('Assessment or profile is stale; reassess before continuing.')
+        operation = 'chief_plan' if stage == 'plan' else stage
+        context = ModelContext(operation, department, candidate.id, run.id, run.profile_version,
+                               assignment_id, run.mode or candidate.mode)
+        if context.mode == 'demo' and client is None:
+            raise GatewayError('demo_provider_forbidden', 'Demo mode cannot invoke a model provider.')
         checkpoint = db.scalar(select(AgentCheckpoint).where(AgentCheckpoint.run_id == run_id, AgentCheckpoint.stage == stage))
         if checkpoint and checkpoint.result:
             return schema.model_validate_json(checkpoint.result)
+        is_existing = checkpoint is not None
         if not checkpoint:
             checkpoint = AgentCheckpoint(run_id=run_id, stage=stage, messages=json.dumps([
                 {'role': 'system', 'content': SYSTEM + '\n' + instruction},
                 {'role': 'user', 'content': json.dumps(payload)}]))
             db.add(checkpoint)
-            db.commit()
-        checkpoint_id = checkpoint.id
+            db.flush()
         messages = json.loads(checkpoint.messages)
+        tool_permissions = json.dumps(sorted(set(allowed)))
+        pin = db.get(ModelRoutePin, checkpoint.id)
+        if pin is None:
+            # Prior code did not persist its provider endpoint; require operator confirmation.
+            if is_existing and (os.getenv('MODEL_BIND_LEGACY_DEFAULT') != '1'
+                                or os.getenv('OPENAI_BASE_URL')
+                                or compatibility_route(client) != compatibility_route()):
+                raise GatewayError('unknown_legacy_route', 'The original checkpoint endpoint is unknown; verify the default OpenAI endpoint and original organization/project, then set MODEL_BIND_LEGACY_DEFAULT=1 before retrying.')
+            if is_existing:
+                previous_tools = {
+                    call.get('function', {}).get('name')
+                    for message in messages for call in message.get('tool_calls', [])
+                }
+                if not previous_tools <= set(allowed) | {'finish_stage'}:
+                    raise GatewayError('permissions_changed', 'Previous checkpoint tools exceed current permissions; review this run before retrying.')
+            route = compatibility_route(client)
+            pin = ModelRoutePin(checkpoint_id=checkpoint.id, provider=route.provider, model=route.model,
+                                protocol=route.protocol, policy_version=route.policy_version,
+                                endpoint_fingerprint=route.endpoint_fingerprint, operation=context.operation,
+                                department=context.department, candidate_id=context.candidate_id,
+                                assessment_id=context.assessment_id, profile_version=context.profile_version,
+                                assignment_id=context.assignment_id, mode=context.mode,
+                                tool_permissions=tool_permissions)
+            db.add(pin)
+        else:
+            route = ModelRoute(pin.provider, pin.model, pin.protocol, pin.policy_version, pin.endpoint_fingerprint)
+            if (pin.operation, pin.department, pin.candidate_id, pin.assessment_id, pin.profile_version,
+                pin.assignment_id, pin.mode) != (context.operation, context.department, context.candidate_id,
+                context.assessment_id, context.profile_version, context.assignment_id, context.mode):
+                raise GatewayError('context_changed', 'Checkpoint context changed; review the assessment before retrying.')
+            if pin.tool_permissions != tool_permissions:
+                raise GatewayError('permissions_changed', 'Checkpoint tool permissions changed; review this run before retrying.')
+        db.commit()
+        checkpoint_id = checkpoint.id
 
     definitions = [{'type': 'function', 'function': {'name': name,
         'description': (INTAKE_DESCRIPTIONS if name in INTAKE_SCHEMAS else DESCRIPTIONS)[name],
@@ -61,13 +119,11 @@ def run_loop(run_id, stage, instruction, payload, schema, tools, allowed, client
     definitions.append({'type': 'function', 'function': {'name': 'finish_stage',
         'description': 'Return the stage result with candid limitations. This never approves the result.',
         'parameters': schema.model_json_schema()}})
-    owned = client is None
-    if owned:
-        if not os.getenv('OPENAI_API_KEY'):
-            raise RuntimeError('Live mode requires OPENAI_API_KEY in backend/.env')
-        client = OpenAI(timeout=45, max_retries=1)
-    try:
+    gateway_tools = [ModelTool(**definition['function']) for definition in definitions]
+    check_route(route, client)
+    with open_adapter(client, timeout=45) as adapter:
         while True:
+            check_route(route, client)
             # Recover a tool call persisted immediately before a process interruption.
             pending = messages[-1].get('tool_calls') if messages[-1]['role'] == 'assistant' else None
             if not pending:
@@ -87,17 +143,17 @@ def run_loop(run_id, stage, instruction, payload, schema, tools, allowed, client
                     db.commit()
                 started = time.monotonic()
                 try:
-                    response = client.chat.completions.create(model='gpt-4o', temperature=0.2,
-                        messages=messages, tools=definitions, tool_choice='required',
-                        parallel_tool_calls=False, max_completion_tokens=completion_limit)
+                    response = adapter.complete(ModelRequest(
+                        context=context, route=route, messages=messages, tools=gateway_tools,
+                        tool_choice=ToolChoice('required'), max_completion_tokens=completion_limit))
                 finally:
                     charge_time(run_id, started)
                 with SessionLocal() as db:
                     run = db.get(ResearchRun, run_id)
-                    if response.usage:
-                        run.tokens += response.usage.total_tokens - reserved
+                    if response.total_tokens is not None:
+                        run.tokens += response.total_tokens - reserved
                     db.commit()
-                message = response.choices[0].message.model_dump(exclude_none=True)
+                message = response.message
                 pending = message.get('tool_calls')
                 if not pending or len(pending) != 1:
                     raise RuntimeError('Agent must return exactly one tool call per step')
@@ -118,11 +174,15 @@ def run_loop(run_id, stage, instruction, payload, schema, tools, allowed, client
                     cp.result = result.model_dump_json()
                     db.commit()
                 return result
+            if len(raw) > 10000:
+                raise RuntimeError('Tool arguments exceed the durable receipt limit; review this run.')
             with SessionLocal() as db:
                 receipt = db.scalar(select(ToolExecution).where(ToolExecution.run_id == run_id,
                     ToolExecution.stage == stage, ToolExecution.call_id == call['id']))
+                if receipt and (receipt.name != name or receipt.arguments != raw):
+                    raise RuntimeError('A tool call ID was reused with different arguments or permissions; review this run.')
                 if not receipt:
-                    receipt = ToolExecution(run_id=run_id, stage=stage, call_id=call['id'], name=name, arguments=raw[:10000])
+                    receipt = ToolExecution(run_id=run_id, stage=stage, call_id=call['id'], name=name, arguments=raw)
                     db.add(receipt)
                     db.commit()
                 receipt_id, cached = receipt.id, receipt.result
@@ -147,9 +207,6 @@ def run_loop(run_id, stage, instruction, payload, schema, tools, allowed, client
                 charge_time(run_id, started)
             messages.append({'role': 'tool', 'tool_call_id': call['id'], 'content': encoded})
             persist(checkpoint_id, messages)
-    finally:
-        if owned:
-            client.close()
 
 
 def persist(checkpoint_id, messages):

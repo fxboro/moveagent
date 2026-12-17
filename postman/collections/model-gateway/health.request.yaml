@@ -1,0 +1,15 @@
+$kind: http-request
+method: GET
+url: '{{base_url}}/health'
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |-
+      pm.test("Local demo reports liveness and no provider calls", () => {
+        pm.response.to.have.status(200);
+        const body = pm.response.json();
+        pm.expect(body.status).to.eql("ok");
+        pm.expect(body.mode).to.eql("demo");
+        pm.expect(body.model).to.eql("gpt-4o");
+        pm.expect(body.model_readiness).to.eql("demo");
+      });

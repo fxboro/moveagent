@@ -1,6 +1,6 @@
 # Route-aware agent research
 
-New candidate intake uses three stages: research capabilities, a durable tool loop, and verification before human approval. GPT-4o is called directly through the OpenAI SDK; no external agent framework is required.
+New candidate intake uses a durable tool loop and verification before human approval. GPT-4o is called through the local model gateway and OpenAI adapter; direct function calling remains in use, without an external agent framework.
 
 ## Specialists and handoffs
 
@@ -35,6 +35,13 @@ Default `AGENT_MODE=demo` does not use external APIs or invent verified evidence
 ## Persistence and bounds
 
 SQLite stores stage transcripts, completed results, tool receipts, source snapshots and evidence. A failed stage resumes its transcript; tool receipts prevent replay after a completed tool call. A crash before a receipt is committed may repeat a read-only fetch; evidence storage deduplicates identical records. One Uvicorn worker is required. On server restart, interrupted candidates become failed and can resume explicitly.
+
+Model-stage checkpoints also pin the compatibility provider, model, protocol,
+policy version, endpoint/account fingerprint and trusted operation/assignment
+context. Unpinned old checkpoints need explicit operator confirmation before
+binding; changed or blocked routes cannot resume automatically. The compatibility
+switch and its limitations are documented in the
+[Phase 4A handoff](phase-4a-model-gateway.md).
 
 Each assessment has 36 model steps, a 100,000-token budget and 600 active seconds shared across stages including drafting. UTF-8 prompt size conservatively reserves tokens before requests; actual usage replaces the reservation when available. Failed model requests retain their reservation. Time is checked between steps, so an in-flight call may overrun the time budget. Network reads and browser navigation also have individual timeouts; PDF processing is limited by bytes/pages rather than a hard memory sandbox. This is a local single-user application, not a multi-tenant production service.
 

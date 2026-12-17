@@ -292,6 +292,10 @@ def test_no_goal_opens_only_intake_and_model_cannot_escalate_permissions():
                                          IntakeAnalysis, intelligence.IntakeTools(created['assessment_id']),
                                          intelligence.INTAKE_TOOLS, model)
             assert actual == result
+            with pytest.raises(RuntimeError, match='Chief planning cannot use'):
+                agent_loop.run_loop(created['assessment_id'], 'plan', 'Plan only', PROFILE,
+                                    RoutePlan, intelligence.IntakeTools(created['assessment_id']),
+                                    ('read_case_document',), model)
             with pytest.raises(ValueError, match='permission'):
                 intelligence.IntakeTools(rid).execute('detect_inconsistencies', {})
         offered = {t['function']['name'] for t in model.chat.completions.create.call_args.kwargs['tools']}

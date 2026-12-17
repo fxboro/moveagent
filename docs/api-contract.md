@@ -164,7 +164,7 @@ The routes below remain available. The ten-match rules apply only to legacy cand
 
 | Method | Path | Result |
 |---|---|---|
-| GET | /health | Mode, model and liveness |
+| GET | /health | Mode, model, liveness and local model configuration readiness |
 | GET | /case-inbox | Lightweight case counts and all-case actionable summaries |
 | GET | /dashboard | Persisted candidates and latest source checks |
 | POST | /candidates/triage | Candidate profile → 202 with candidate_id; background workflow starts |
@@ -182,6 +182,13 @@ The routes below remain available. The ten-match rules apply only to legacy cand
 | GET | /candidates/{id}/export/{pdf\|docx} | Download completed dossier |
 
 Unknown resources: 404. Invalid input: 422. Invalid state transitions: 409.
+
+`GET /health` retains `status`, `mode` and `model` and adds `model_readiness`:
+`demo`, `ready`, `missing_credentials`, `blocked` or `configuration_error`.
+`ready` means the local configuration permits a live attempt and a key is present;
+it does not probe provider connectivity, credentials, quotas or model availability.
+No key, provider URL, checkpoint contents or candidate data is returned.
+See the [gateway handoff](phase-4a-model-gateway.md) for its policy scope.
 
 State machine: queued → triage → matching → awaiting_approval → approved → drafting → completed.
 Rejection transitions to rejected; worker errors transition to failed. In-flight jobs become failed at process restart and can be explicitly retried. State claims are conditional database updates so duplicate requests cannot release a workflow twice. Use one Uvicorn worker; this local application does not use a distributed job queue.

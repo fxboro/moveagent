@@ -4,6 +4,27 @@ CASE_INBOX_MIGRATION = '20261215_case_inbox_fields'
 CANDIDATE_MEMORY_MIGRATION = '20261215_candidate_memory_versioned_assessments'
 DEPARTMENT_COORDINATION_MIGRATION = '20261216_department_coordination'
 CANDIDATE_INTELLIGENCE_MIGRATION = '20261216_candidate_intelligence'
+MODEL_GATEWAY_MIGRATION = '20261217_model_gateway'
+
+
+def upgrade_model_gateway(engine: Engine):
+    from .models import ModelRoutePin
+    with engine.begin() as connection:
+        ModelRoutePin.__table__.create(connection, checkfirst=True)
+        connection.execute(text('INSERT OR IGNORE INTO schema_migrations (id) VALUES (:id)'),
+                           {'id': MODEL_GATEWAY_MIGRATION})
+
+
+def downgrade_model_gateway(engine: Engine):
+    from .models import ModelRoutePin
+    with engine.begin() as connection:
+        if connection.execute(text(
+            "SELECT count(*) FROM department_assignments WHERE state='running'"
+        )).scalar_one():
+            raise RuntimeError('Stop the local worker before rolling back the model gateway.')
+        ModelRoutePin.__table__.drop(connection, checkfirst=True)
+        connection.execute(text('DELETE FROM schema_migrations WHERE id=:id'),
+                           {'id': MODEL_GATEWAY_MIGRATION})
 
 
 def upgrade_candidate_intelligence(engine: Engine):

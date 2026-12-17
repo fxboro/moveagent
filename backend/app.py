@@ -25,6 +25,7 @@ from .schemas import (
     IntelligenceView,
     ProposalDecision,
     ProposalDecisionView,
+    HealthView,
 )
 from .research_workflow import process_research_candidate, draft_research_candidate, get_run, research_detail, eligible_now
 from .agents import mode, process_candidate, draft_candidate, log
@@ -39,7 +40,8 @@ from .case_memory import (
     correct_candidate_fact,
     seed_intake_memory,
 )
-from .migrations import upgrade_case_inbox, upgrade_candidate_memory, upgrade_department_coordination, upgrade_candidate_intelligence
+from .migrations import upgrade_case_inbox, upgrade_candidate_memory, upgrade_department_coordination, upgrade_candidate_intelligence, upgrade_model_gateway
+from .model_gateway import MODEL, readiness
 from . import coordination, intelligence
 from .scraper import query_anabin_on_demand
 from .document_builder import compile_premium_watermarked_pdf, compile_editable_word_doc
@@ -51,6 +53,7 @@ async def lifespan(app):
     upgrade_candidate_memory(engine)
     upgrade_department_coordination(engine)
     upgrade_candidate_intelligence(engine)
+    upgrade_model_gateway(engine)
     with SessionLocal() as db:
         interrupted = list(db.scalars(select(Candidate).where(Candidate.current_status.in_(['queued', 'triage', 'matching', 'approved', 'drafting', 'researching', 'verifying']))))
         for candidate in interrupted:
@@ -77,9 +80,10 @@ def require_candidate(db, cid):
         raise HTTPException(404, 'Candidate not found')
     return candidate
 
-@app.get('/health')
+@app.get('/health', response_model=HealthView)
 def health():
-    return {'status': 'ok', 'mode': mode(), 'model': 'gpt-4o'}
+    current_mode = mode()
+    return {'status': 'ok', 'mode': current_mode, 'model': MODEL, 'model_readiness': readiness(current_mode)}
 
 @app.get('/dashboard')
 def dashboard(db: Session = Depends(get_db)):

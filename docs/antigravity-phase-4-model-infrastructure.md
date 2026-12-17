@@ -1,5 +1,9 @@
 # MoveAgent | Model infrastructure after Phase 4
 
+Increment 4A is implemented; see the [4A handoff](phase-4a-model-gateway.md)
+for actual behavior, validation and safe legacy-checkpoint recovery. Increments
+4B and 4C below remain planned.
+
 Use this insert between the Phase 4 handoff and [Phase 5](antigravity-moveagent-phase-3-onward.md). Keep the original numbering. Paste the common brief and 4A together. Run 4B and 4C individually after reviewing the preceding handoff. Include the common brief again in a fresh chat.
 
 ## Common brief

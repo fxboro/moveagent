@@ -150,6 +150,24 @@ class AgentCheckpoint(Base):
     result = Column(Text)
 
 
+class ModelRoutePin(Base):
+    __tablename__ = 'model_route_pins'
+    checkpoint_id = Column(Integer, ForeignKey('agent_checkpoints.id'), primary_key=True)
+    provider = Column(String, nullable=False)
+    model = Column(String, nullable=False)
+    protocol = Column(String, nullable=False)
+    policy_version = Column(String, nullable=False)
+    endpoint_fingerprint = Column(String, nullable=False)
+    operation = Column(String, nullable=False)
+    department = Column(String)
+    candidate_id = Column(Integer, nullable=False)
+    assessment_id = Column(Integer, nullable=False)
+    profile_version = Column(Integer, nullable=False)
+    assignment_id = Column(Integer)
+    mode = Column(String, nullable=False)
+    tool_permissions = Column(Text, nullable=False)
+
+
 class SourceDocument(Base):
     __tablename__ = 'source_documents'
     id = Column(Integer, primary_key=True)

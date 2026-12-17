@@ -1,0 +1,33 @@
+openapi: 3.0.3
+info:
+  title: MoveAgent model gateway health
+  version: 1.0.0
+  description: Local liveness and configuration readiness only; no provider probes or secrets.
+servers:
+  - url: http://127.0.0.1:8013
+paths:
+  /health:
+    get:
+      operationId: modelGatewayHealth
+      summary: Report liveness and local model configuration readiness
+      responses:
+        '200':
+          description: Existing status, mode and model fields remain; readiness is not a provider availability guarantee.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, mode, model, model_readiness]
+                properties:
+                  status:
+                    type: string
+                    enum: [ok]
+                  mode:
+                    type: string
+                    enum: [demo, live]
+                  model:
+                    type: string
+                    enum: [gpt-4o]
+                  model_readiness:
+                    type: string
+                    enum: [demo, ready, missing_credentials, blocked, configuration_error]

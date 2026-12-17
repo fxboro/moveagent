@@ -4,6 +4,12 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 class StrictModel(BaseModel):
     model_config = ConfigDict(extra='forbid')
 
+class HealthView(StrictModel):
+    status: Literal['ok']
+    mode: Literal['demo', 'live']
+    model: str
+    model_readiness: Literal['demo', 'ready', 'missing_credentials', 'blocked', 'configuration_error']
+
 class DispatchRequest(StrictModel):
     action: Literal['pause', 'resume']
 

@@ -14,7 +14,9 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/HealthView"
+                }
               }
             }
           }
@@ -2238,6 +2240,47 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "HealthView": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "ok",
+            "title": "Status"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "demo",
+              "live"
+            ],
+            "title": "Mode"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "model_readiness": {
+            "type": "string",
+            "enum": [
+              "demo",
+              "ready",
+              "missing_credentials",
+              "blocked",
+              "configuration_error"
+            ],
+            "title": "Model Readiness"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "status",
+          "mode",
+          "model",
+          "model_readiness"
+        ],
+        "title": "HealthView"
       },
       "InboxQuestion": {
         "properties": {

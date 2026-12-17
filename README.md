@@ -29,6 +29,13 @@ Default `AGENT_MODE=demo` builds a labelled local intake illustration from liter
 
 To enable live specialists, set `AGENT_MODE=live` and `OPENAI_API_KEY` in `backend/.env`, then restart the backend. Add `BRAVE_SEARCH_API_KEY` for search. For browser rendering, set `RESEARCH_BROWSER_CHANNEL=chrome` for installed Chrome or run `.venv/Scripts/python.exe -m playwright install chromium` for bundled Chromium. Profile text is sent to OpenAI in live mode. GPT-4o uses a bounded, persisted tool loop. Missing credentials fail visibly; live mode never silently falls back to fabricated results. See [agent research](docs/agent-research.md) for capabilities, budgets and source policies.
 
+Phase 4A routes model calls through a compatibility gateway without changing the
+default model or demo mode. Resuming an old, unpinned transcript requires explicit
+operator confirmation of its original endpoint and account context; changed routes
+pause rather than replaying to a different provider. See the
+[Phase 4A gateway handoff](docs/phase-4a-model-gateway.md) before upgrading,
+resuming old work or using the compatibility rollback switch.
+
 ## Workflow
 
 1. Start in the case inbox. Filter My decisions, Missing information, Agents working, Failed jobs or Drafts ready; search all case summaries without loading every profile body. Candidate portfolio uses the same searchable all-case view, and Document studio lists completed drafts.
@@ -65,6 +72,7 @@ On startup, `backend/migrations.py` idempotently applies:
 2. `upgrade_candidate_memory`: adds `profile_version` and `active_run_id` to `candidates`, `run_id` to `generated_dossiers`, removes the single-run `UNIQUE(candidate_id)` constraint on `research_runs` (adding version/outdated/superseding columns while preserving all existing rows and IDs), and creates `candidate_facts`, `case_timeline` and `case_questions`.
 3. `upgrade_department_coordination`: adds `department_assignments`, `assignment_events` and `dispatch_control`. No existing record or approval is rewritten and no historical assessment is automatically dispatched.
 4. `upgrade_candidate_intelligence`: adds `intake_briefs`, `fact_proposals` and `intake_routes`. No historical fact, case, assessment or approval is rewritten or automatically dispatched. Follow the Phase 4 handoff for its private-backup and rollback procedure before rolling earlier phases back.
+5. `upgrade_model_gateway`: adds `model_route_pins`, preserving existing checkpoints and records. See the Phase 4A handoff for old-checkpoint binding and rollback.
 
 Existing records are preserved intact. Back up `backend/premium_consultancy.db` before changing application versions.
 

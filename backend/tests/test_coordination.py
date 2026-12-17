@@ -206,7 +206,8 @@ def test_lease_recovery_fences_old_worker_and_keeps_completed_receipts():
         assert client.get(f'/candidates/{cid}').json()['research']['approved_ids'] == []
 
 
-def test_interrupted_tool_transcript_reuses_receipt_and_model_cannot_approve():
+def test_interrupted_tool_transcript_reuses_receipt_and_model_cannot_approve(monkeypatch):
+    monkeypatch.setenv('MODEL_BIND_LEGACY_DEFAULT', '1')
     with TestClient(app) as client:
         _, rid, _ = paused_case(client)
         release_pause()
