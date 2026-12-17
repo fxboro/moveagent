@@ -22,7 +22,7 @@ from backend.models import (
     DispatchControl, ResearchRun, ToolExecution,
 )
 from backend.research_tools import ResearchTools
-from backend.schemas import ResearchProposal, RoutePlan, VerificationReport
+from backend.schemas import IntakeAnalysis, ResearchProposal, RoutePlan, VerificationReport
 
 PROFILE = {
     'name': 'Coordination Synthetic Degree',
@@ -41,6 +41,9 @@ PLAN = {
 
 
 def degree_provider(rid, stage, instruction, payload, schema, tools, allowed):
+    if stage == 'intake':
+        return IntakeAnalysis(interests=[dict(track='masters', document_ref='cv', source_quote=payload['cv'])],
+                              conflicts=[], questions=[], limitations=['Synthetic provider double.'])
     if stage == 'plan':
         return RoutePlan.model_validate(PLAN)
     if stage == 'research':
@@ -64,11 +67,21 @@ def degree_provider(rid, stage, instruction, payload, schema, tools, allowed):
 
 def paused_case(client):
     assert client.post('/dispatch/control', json={'action': 'pause'}).status_code == 200
-    response = client.post('/candidates/triage', json=PROFILE)
-    assert response.status_code == 202
-    cid, rid = response.json()['candidate_id'], response.json()['assessment_id']
+    # Persist a Phase 3-style queued assessment to retain adapter/recovery coverage.
+    from backend.agents import mode
+    from backend.case_memory import seed_intake_memory
     with SessionLocal() as db:
-        assignment = db.scalar(select(DepartmentAssignment).where(DepartmentAssignment.assessment_id == rid))
+        candidate = Candidate(**PROFILE, mode=mode())
+        db.add(candidate)
+        db.flush()
+        cid = candidate.id
+        run = ResearchRun(candidate_id=cid, profile_version=candidate.profile_version, mode=candidate.mode)
+        db.add(run)
+        db.flush()
+        rid = candidate.active_run_id = run.id
+        seed_intake_memory(db, candidate, rid)
+        assignment = coordination.enqueue(db, candidate, run)
+        db.commit()
         return cid, rid, assignment.id
 
 
@@ -96,7 +109,7 @@ def test_duplicate_dispatch_atomic_claim_and_research_qa_director_trail(monkeypa
         assert client.post(f'/candidates/{cid}/assignments').json()['id'] == aid
         registry = client.get('/departments').json()
         assert len(registry['departments']) == 9
-        assert {d['name'] for d in registry['departments'] if d['enabled']} == {'University Placement', 'Quality Assurance'}
+        assert {d['name'] for d in registry['departments'] if d['enabled']} == {'Candidate Intelligence', 'University Placement', 'Quality Assurance'}
         release_pause()
         with ThreadPoolExecutor(max_workers=4) as pool:
             claims = [claim for claim in pool.map(lambda _: coordination.claim_next('live'), range(4)) if claim]
@@ -157,7 +170,7 @@ def test_qa_retry_reuses_research_and_clears_the_resolved_failure(monkeypatch):
         detail = client.get(f'/candidates/{cid}').json()
         assert detail['current_status'] == 'awaiting_approval'
         assert detail['error'] is None
-        assert stages == ['plan', 'research', 'verify', 'verify']
+        assert stages == ['intake', 'plan', 'research', 'verify', 'verify']
         with SessionLocal() as db:
             assert db.get(ResearchRun, rid).error is None
             assert db.get(DepartmentAssignment, qa.id).attempts == 2

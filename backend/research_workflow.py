@@ -172,13 +172,14 @@ def process_research_candidate(cid, run_id=None, expected_profile_version=None, 
             }
             plan_facts = authorized_facts_for_stage(db, cid, 'plan', profile_version)
             fact_sources = authorized_quote_sources(db, cid, profile_version)
+            saved_plan = RoutePlan.model_validate_json(run.plan) if run.plan else None
             log(db, cid, 'Orchestrator', f'Assessment v{run.version} (profile v{profile_version}): planning candidate-specific routes and combinations; requirements remain conditional.')
             append_timeline(db, cid, 'assessment_started', 'Orchestrator', f'Assessment v{run.version} started for profile v{profile_version}.', assessment_id=rid, profile_version=profile_version)
             db.commit()
         tools = ResearchTools(rid, base_profile, fact_sources=fact_sources)
         if execution_mode == 'demo':
             # Explicitly illustrative. Demo must never masquerade as source verification.
-            plan = RoutePlan.model_validate({
+            plan = saved_plan or RoutePlan.model_validate({
                 'scores': dict(direct_work_score=60, masters_placement_score=70, bachelors_placement_score=40,
                     ausbildung_placement_score=55, strategic_monetization_flag='DEMO: illustrative scores, not candidate assessment.'),
                 'recommendations': [dict(track=t, rationale='DEMO: illustrates an orchestrator-directed research track.',
@@ -190,26 +191,41 @@ def process_research_candidate(cid, run_id=None, expected_profile_version=None, 
                                         limitations=['Demo does not browse or fabricate evidence. Configure live mode for candidate-specific research.'])
             report = VerificationReport(reviews=[], limitations=proposal.limitations)
         else:
-            plan = run_loop(rid, 'plan', 'Act as orchestrator. Recommend only tracks justified for research by the profile: masters, bachelors, ausbildung, skilled_work, opportunity_card, blue_card. Distinguish educational and immigration tracks. Separate verified documents, self-reported candidate statements and unknowns. Combine tracks only conditionally, explaining sequencing, alternatives, prerequisites and missing facts. Scores are indicative, never probabilities. Do not decide legal eligibility.',
+            plan = saved_plan or run_loop(rid, 'plan', 'Act as orchestrator. Recommend only tracks justified for research by the profile: masters, bachelors, ausbildung, skilled_work, opportunity_card, blue_card. Distinguish educational and immigration tracks. Separate verified documents, self-reported candidate statements and unknowns. Combine tracks only conditionally, explaining sequencing, alternatives, prerequisites and missing facts. Scores are indicative, never probabilities. Do not decide legal eligibility.',
                             {**base_profile, 'authorized_facts': plan_facts}, RoutePlan, tools, ('request_human_review',))
             with SessionLocal() as db:
                 candidate, run = db.get(Candidate, cid), db.get(ResearchRun, rid)
                 if candidate.active_run_id != rid:
                     return
                 run.plan, run.stage = plan.model_dump_json(), 'research'
+                from .research_reuse import reusable_options
+                carried = reusable_options(db, run, plan)
+                retained = {o.track for o in carried.options}
+                focused_plan = plan.model_copy(update={
+                    'recommendations': [r for r in plan.recommendations if r.track not in retained]})
                 research_facts = authorized_facts_for_stage(
-                    db, cid, 'research', profile_version, tracks=[r.track for r in plan.recommendations]
+                    db, cid, 'research', profile_version, tracks=[r.track for r in focused_plan.recommendations]
                 )
                 log(db, cid, 'Academic & placement specialist', 'Researching the orchestrator’s recommended tracks: ' + ', '.join(r.track for r in plan.recommendations))
                 db.commit()
-            proposal = run_loop(rid, 'research', 'Follow the supplied orchestrator plan. Research concrete degree programmes for academic tracks; vocational occupations/providers and training requirements for ausbildung; employment and qualification recognition for skilled_work; official migration requirements for opportunity_card or blue_card. Address EVERY recommended track with options or unavailable_tracks, and no other tracks. Use tools to retrieve sources and save exact supporting evidence for each material requirement. Check language, qualifications, recognition, application conditions, funding/fees, offer and salary conditions where applicable. Partial coverage must be explicit in unresolved_questions and limitations. Never claim all eligibility criteria are satisfied. Candidate facts must be exact quotes from the supplied CV or authorized versioned facts. Separate verified documents from self-reported statements. Mark missing facts unknown. Return zero options when evidence is unavailable.',
-                {'profile': {**base_profile, 'authorized_facts': research_facts}, 'orchestrator_plan': plan.model_dump(), 'official_domains': allowed_domains()}, ResearchProposal, tools, RESEARCH)
+            if focused_plan.recommendations:
+                fresh = run_loop(rid, 'research', 'Follow the supplied orchestrator plan. Research concrete degree programmes for academic tracks; vocational occupations/providers and training requirements for ausbildung; employment and qualification recognition for skilled_work; official migration requirements for opportunity_card or blue_card. Address EVERY recommended track with options or unavailable_tracks, and no other tracks. Use tools to retrieve sources and save exact supporting evidence for each material requirement. Check language, qualifications, recognition, application conditions, funding/fees, offer and salary conditions where applicable. Partial coverage must be explicit in unresolved_questions and limitations. Never claim all eligibility criteria are satisfied. Candidate facts must be exact quotes from the supplied CV or authorized versioned facts. Separate verified documents from self-reported statements. Mark missing facts unknown. Return zero options when evidence is unavailable. Respect remaining_option_limit across all tracks.',
+                    {'profile': {**base_profile, 'authorized_facts': research_facts}, 'orchestrator_plan': focused_plan.model_dump(),
+                     'remaining_option_limit': 10 - len(carried.options), 'official_domains': allowed_domains()}, ResearchProposal, tools, RESEARCH)
+                validate_routes(focused_plan, fresh)
+            else:
+                fresh = ResearchProposal(options=[], unavailable_tracks=[], limitations=[])
+            proposal = ResearchProposal(
+                options=[*carried.options, *fresh.options], unavailable_tracks=fresh.unavailable_tracks,
+                limitations=list(dict.fromkeys([*carried.limitations, *fresh.limitations])))
             validate_routes(plan, proposal)
             with SessionLocal() as db:
                 candidate, run = db.get(Candidate, cid), db.get(ResearchRun, rid)
                 if candidate.active_run_id != rid:
                     return
                 run.proposals, run.stage, run.status = proposal.model_dump_json(), 'verify', 'verifying'
+                from .intelligence import record_route_dependencies
+                record_route_dependencies(db, candidate, run, proposal)
                 candidate.current_status = 'verifying'
                 sources = evidence_records(db, rid)
                 verify_facts = authorized_facts_for_stage(db, cid, 'verify', profile_version)
@@ -272,7 +288,9 @@ def finish_verification(cid, rid, plan, proposal, report):
             for c in calls
             if c.name == 'request_human_review' and c.result and not json.loads(c.result).get('error')
         ]
-        sync_assessment_questions(db, cid, rid, [*plan.missing_profile_information, *tool_questions])
+        from .models import IntakeBrief
+        if not db.scalar(select(IntakeBrief.id).where(IntakeBrief.assessment_id == rid)):
+            sync_assessment_questions(db, cid, rid, [*plan.missing_profile_information, *tool_questions])
         if candidate.profile_version != run.profile_version:
             run.is_outdated = True
             run.outdated_reason = 'Candidate facts changed while this assessment was running. Request reassessment.'

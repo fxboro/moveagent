@@ -1,0 +1,16 @@
+$kind: http-request
+method: POST
+url: '{{base_url}}/candidates/{{cid}}/fact-proposals/2147483647/decision'
+order: 4000
+headers:
+  - key: Content-Type
+    value: application/json
+body:
+  type: json
+  content: |-
+    {"action":"accept","expected_profile_version":1}
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |-
+      pm.test("Unknown proposal cannot write case memory", () => pm.response.to.have.status(404));

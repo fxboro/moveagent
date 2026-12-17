@@ -6,7 +6,7 @@ New intake defaults to `workflow: "research"`. Explicit `workflow: "legacy"` ret
 
 Research state machine: queued → researching → verifying → awaiting_approval → approved → drafting → completed. Insufficient evidence leads to needs_review; failures lead to failed. Demo produces a labelled route-plan illustration without fabricated sources and stops at needs_review.
 
-`GET /candidates/{id}` additionally returns nullable `research` (for the active assessment, or a specific read-only historical assessment when `?assessment_id={run_id}` is supplied), `assessments` (versioned assessment history for this candidate), nullable `assessment_comparison` (concise before/after diff and recheck items when two or more assessments exist), and `case_record` (structured versioned `facts`, append-only `timeline`, and outstanding `questions`). Raw prompts and tool arguments are not returned.
+`GET /candidates/{id}` additionally returns nullable `research` (for the active assessment, or a specific read-only historical assessment when `?assessment_id={run_id}` is supplied), `assessments` (versioned assessment history for this candidate), nullable `assessment_comparison` (concise before/after diff and recheck items when two or more assessments exist), `case_record` (structured versioned `facts`, append-only `timeline`, and outstanding `questions`), and assessment-scoped `intelligence` (brief, proposals and route dependencies). Raw prompts and tool arguments are not returned.
 
 `GET /case-inbox` returns a lightweight, read-only inbox projection for all cases. It
 does not return CVs, transcripts, evidence excerpts or source bodies, and one request
@@ -100,6 +100,66 @@ references; Business Development is planned and receives no work in this phase.
 
 See [Phase 3 handoff](phase-3-coordination.md) for reproduction and rollback.
 
+### Candidate Intelligence (Phase 4)
+
+New research intake/reassessment starts with a `candidate_intelligence` assignment.
+Previously queued Phase 3 research assignments keep their handler. Historical cases
+are not backfilled. Exactly three roles are now operational: Candidate Intelligence,
+the existing University Placement mixed-route adapter, and QA. Other roles stay
+planned; this is not completion of the later employment or programme-research phases.
+
+| Method | Path | Contract |
+|---|---|---|
+| GET | /candidates/{cid}/intelligence | Typed `candidate_id`, nullable `assessment_id`, current `profile_version`, nullable `brief`, `proposals`, `routes`; optional `assessment_id` selects case-owned history; 200/404 |
+| POST | /candidates/{cid}/fact-proposals/{proposal_id}/decision | `{"action":"accept","expected_profile_version":2}` or `reject`; 200 with `proposal_id`, status, nullable `fact_id`, resulting profile version; 403/404/409/422 |
+
+Intake tools are `read_case_document`, `propose_fact`, `detect_inconsistencies`,
+`request_clarification`. Documents mean existing authorized `cv` text and
+`fact:{id}` document excerpts, not arbitrary paths, URLs, another case or an upload
+store. Proposed values must be exact substrings of an exact authorized source quote.
+Proposal keys are assessment-scoped and repeat-safe. Proposals cannot mark themselves
+verified; acceptance records only a self-reported statement. Only the director may
+accept/reject. Repeated decisions, stale expected profiles and non-active assessments
+return 409; a different case's proposal returns 404. Proposals targeting verified
+facts cannot be accepted as replacements: use explicit director fact correction.
+Director fact/question endpoints also deny in-process model execution.
+
+The brief includes all eight fact categories as separate sections, keeping verified
+documents, self-reported statements, unknowns and unaccepted proposed statements
+distinct. Items carry fact/proposal IDs, document reference, exact quote and revision.
+Conflicts retain fact and proposal references; questions include category,
+`affected_tracks`, `decision_impact` and, after Chief selection, the existing
+`CaseQuestion` ID. Questions for unselected routes are not opened. A missing initial
+goal creates a director question but no research assignment.
+
+The Chief may select only distinct sourced intake interests, with one primary track.
+Each selected track stores priority, rationale, sequencing, relevant categories,
+fact IDs and question IDs. The research assignment records why it was opened and
+depends on the completed intake assignment. Offer-dependent conclusions remain
+conditional; academic research does not depend on offer documentation.
+
+Fact corrections still append Phase 2 revisions and make the assessment-level
+approval envelope outdated. `intake_routes` separately marks **only dependent
+research** `needs_refresh`, recording the changing fact and reason. Dependencies
+include conservative route-relevant categories plus facts/categories actually cited
+in research requirements, so a work option citing a transcript is also invalidated.
+Other route states and historical artifacts remain intact. Leases still fence all
+writes by outdated workers; no approval proceeds against an old profile.
+
+An explicit versioned reassessment reruns intake/Chief planning and researches changed,
+new or unsafe-to-reuse tracks. Independent completed options can be copied into
+the new assessment only from the same case and mode, with valid exact excerpts,
+integrity hashes and original official-source dates within 24 hours. Evidence IDs
+are remapped into the new assessment; an append-only timeline event records the
+old/new document and evidence IDs. Carry-forward is checkpointed for retry safety.
+Unavailable tracks and stale sources are researched again. All resulting options
+undergo fresh QA and require fresh director approval; no approval/dossier is copied.
+The existing overall ten-option cap and shared 36-step/100,000-token/600-second
+assessment budgets include intake and Chief calls. No extra per-department budget
+or continuously running process is added.
+
+See [Phase 4 handoff](phase-4-candidate-intelligence.md) for demonstrations and limits.
+
 The routes below remain available. The ten-match rules apply only to legacy candidates.
 
 | Method | Path | Result |
@@ -126,4 +186,4 @@ Unknown resources: 404. Invalid input: 422. Invalid state transitions: 409.
 State machine: queued → triage → matching → awaiting_approval → approved → drafting → completed.
 Rejection transitions to rejected; worker errors transition to failed. In-flight jobs become failed at process restart and can be explicitly retried. State claims are conditional database updates so duplicate requests cannot release a workflow twice. Use one Uvicorn worker; this local application does not use a distributed job queue.
 
-Model tool calls are validated with Pydantic and only accepted for the expected function. Human approval is not exposed to the model. All ten candidate choices must be approved by the user; approval is permission to draft, not an admission decision. Demo scores are fixed fixtures, visibly labelled throughout the application.
+Model tool calls are validated with Pydantic and only accepted for the expected function. Human approval is not exposed to the model. The legacy workflow requires all ten candidate choices; research supports selective approval. Approval is permission to draft, not an admission decision. Demo output is visibly illustrative; new Phase 4 demo scores are zero/unassessed, not suitability estimates.

@@ -50,10 +50,39 @@ export type Detail = Candidate & {
   assessments: AssessmentSummary[];
   assessment_comparison: AssessmentComparison | null;
   case_record: CaseRecord;
+  intelligence: Intelligence;
   triage_matrix: Scores | null;
   matches: Match[];
   dossiers: { id: number; document_type: string; content: string; run_id?: number | null }[];
   events: { id: number; agent: string; message: string; created_at: string }[];
+};
+export type IntakeQuestion = {
+  category: FactCategory; question: string; affected_tracks: string[]; decision_impact: string; question_id?: number;
+};
+export type Intelligence = {
+  candidate_id: number; assessment_id: number | null; profile_version: number;
+  brief: {
+    id: number; profile_version: number; is_outdated: boolean; created_at: string; note: string;
+    sections: Record<FactCategory, {
+      fact_id: number | null; proposal_id: number | null; label: string; value: string | null;
+      verification_state: VerificationState | 'proposed_statement'; document_ref: string;
+      source_quote: string | null; origin: string; version: number;
+    }[]>;
+    interests: { track: string; document_ref: string; source_quote: string }[];
+    conflicts: { fact_ids: number[]; proposal_ids: number[]; reason: string; affected_tracks: string[] }[];
+    questions: IntakeQuestion[]; limitations: string[];
+  } | null;
+  proposals: {
+    id: number; category: FactCategory; label: string; value: string; document_ref: string; source_quote: string;
+    supersedes_fact_id: number | null; status: 'pending' | 'accepted' | 'rejected'; linked_fact_id: number | null;
+    profile_version: number; created_at: string; decided_at: string | null;
+  }[];
+  routes: {
+    id: number; track: string; priority: string; rationale: string; sequencing: string;
+    categories: FactCategory[]; fact_ids: number[]; question_ids: number[];
+    state: 'researchable' | 'conditional' | 'needs_refresh'; invalidated_by_fact_id: number | null;
+    invalidated_reason: string | null; reused_from_assessment_id: number | null;
+  }[];
 };
 export type Research = {
   assessment_id: number; version: number; profile_version: number; status: string; mode: string;

@@ -12,7 +12,7 @@ from backend.migrations import (
     upgrade_case_inbox,
 )
 from backend.models import Candidate, Evidence, GeneratedDossier, ResearchRun, SourceDocument
-from backend.schemas import Dossier, ResearchProposal, RoutePlan, VerificationReport
+from backend.schemas import Dossier, IntakeAnalysis, ResearchProposal, RoutePlan, VerificationReport
 from backend import research_workflow as workflow
 
 
@@ -30,6 +30,16 @@ def test_language_certificate_reassessment_comparison_and_approval_isolation(mon
 
     def fake_loop(rid, stage, instruction, payload, schema, tools, allowed):
         captured.append((rid, stage, payload))
+        if stage == 'intake':
+            has_certificate = any(f['category'] == 'languages' for f in payload['authorized_facts']['verified_documents'])
+            return IntakeAnalysis(
+                interests=[dict(track=t, document_ref='cv', source_quote=payload['cv'])
+                           for t in ('masters', 'skilled_work', 'ausbildung', 'opportunity_card')],
+                conflicts=[], questions=[] if has_certificate else [dict(
+                    category='languages', question='Verified German B2 language certificate',
+                    affected_tracks=['masters', 'skilled_work', 'ausbildung', 'opportunity_card'],
+                    decision_impact='Document language evidence before assessing route-specific fit.')],
+                limitations=['Synthetic provider fixture.'])
         if stage == 'plan':
             verified_langs = [
                 f for f in payload['authorized_facts']['verified_documents']

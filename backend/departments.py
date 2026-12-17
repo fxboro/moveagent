@@ -1,5 +1,6 @@
 """Code-owned role registry. Model output cannot change capabilities or enable roles."""
 from .research_workflow import RESEARCH
+from .intelligence import INTAKE_TOOLS
 
 
 def _role(key, name, mission, inputs, output, measure, handler=None, tools=()):
@@ -16,7 +17,9 @@ def _role(key, name, mission, inputs, output, measure, handler=None, tools=()):
 DEPARTMENTS = (
     _role('candidate_intelligence', 'Candidate Intelligence',
           'Prepare a documented candidate intake brief.', ['Authorized case facts and documents'],
-          'Versioned intake brief and unanswered questions', 'Material unknowns explicitly recorded'),
+          'Versioned intake brief, proposed facts and route-scoped questions; Chief selects justified assignments',
+          'Material unknowns explicitly recorded without blocking independent routes',
+          handler='intake', tools=INTAKE_TOOLS),
     _role('university_placement', 'University Placement',
           'Research conditional routes using the existing academic and placement specialist. Existing mixed-route research is retained; dedicated route departments remain planned.',
           ['Current assessment, versioned facts, Chief of Staff route plan'],

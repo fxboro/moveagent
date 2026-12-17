@@ -22,6 +22,7 @@ import {
 import AssessmentComparisonPanel from './components/AssessmentComparison';
 import CaseInboxView from './components/CaseInbox';
 import Departments from './components/Departments';
+import IntakeBriefPanel from './components/IntakeBrief';
 import CaseRecordPanel, { type AnswerPayload, type FactPayload } from './components/CaseRecord';
 import OpportunityMatrix from './components/OpportunityMatrix';
 import UniversityApproval from './components/UniversityApproval';
@@ -292,6 +293,11 @@ export default function CommandCenter() {
               </div>
               {activeDetail.error && <p className="error" role="alert">{activeDetail.error}</p>}
               {tab === 'review' && <div id="case-review">
+                {activeDetail.case_record && (
+                  <IntakeBriefPanel key={`${activeDetail.id}:${activeDetail.research?.assessment_id}:intake`}
+                    data={activeDetail.intelligence} isActive={Boolean(activeDetail.research?.is_active)}
+                    onRefresh={refresh} />
+                )}
                 {activeDetail.case_record && (
                   <CaseRecordPanel
                     key={`${activeDetail.id}:record`}

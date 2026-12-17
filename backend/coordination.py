@@ -86,15 +86,18 @@ def enqueue(db, candidate, run, department_id='university_placement', dependency
         raise HTTPException(409, 'QA requires one completed research assignment handoff')
     for dependency_id in dependencies:
         dependency = db.get(DepartmentAssignment, dependency_id)
-        if not dependency or dependency.assessment_id != run.id or dependency.candidate_id != candidate.id or dependency.state != 'completed' or dependency.department_id != 'university_placement':
+        owner = 'university_placement' if role['handler'] == 'verify' else 'candidate_intelligence'
+        if not dependency or dependency.assessment_id != run.id or dependency.candidate_id != candidate.id or dependency.state != 'completed' or dependency.department_id != owner:
             raise HTTPException(409, 'Dependency must be completed in the same case and assessment')
     ids = [f.id for f in facts_at_profile_version(db, candidate.id, run.profile_version)]
     evidence = list(db.scalars(select(Evidence.id).where(Evidence.run_id == run.id)))
     result = db.execute(insert(DepartmentAssignment).values(
         department_id=department_id, scope='candidate', candidate_id=candidate.id,
         assessment_id=run.id, profile_version=run.profile_version, mode=run.mode or candidate.mode,
-        objective='Independently verify research and request director review.' if role['handler'] == 'verify'
-                  else 'Research conditional options from the Chief of Staff route plan.',
+        objective=('Prepare a sourced intake brief and hand it to the Chief; never overwrite facts.'
+                   if role['handler'] == 'intake' else
+                   'Independently verify research and request director review.' if role['handler'] == 'verify'
+                   else 'Research conditional options from the Chief of Staff route plan.'),
         fact_ids=json.dumps(ids), evidence_ids=json.dumps(evidence), dependency_ids=json.dumps(dependencies),
         priority=0, due_at=candidate.due_at, budget=json.dumps(BUDGET), state='queued',
         next_action='Local worker will claim this task unless dispatch is paused.',
@@ -103,7 +106,13 @@ def enqueue(db, candidate, run, department_id='university_placement', dependency
     assignment = db.scalar(select(DepartmentAssignment).where(
         DepartmentAssignment.assessment_id == run.id, DepartmentAssignment.department_id == department_id))
     if result.rowcount:
-        add_event(db, assignment, 'assigned', f"Assigned {role['name']} for assessment {run.id}, profile v{run.profile_version}.")
+        justification = ''
+        if role['handler'] == 'research' and run.plan:
+            plan = json.loads(run.plan)
+            justification = ' Opened because: ' + '; '.join(
+                f"{r['track']}: {r['rationale']}" for r in plan['recommendations'])
+            assignment.objective += justification
+        add_event(db, assignment, 'assigned', f"Assigned {role['name']} for assessment {run.id}, profile v{run.profile_version}." + justification)
     return assignment
 
 
@@ -218,6 +227,8 @@ def claim_next(execution_mode):
             candidate.error = run.error = None
             if REGISTRY[assignment.department_id]['handler'] == 'research' and run.stage not in ('verify', 'review'):
                 candidate.current_status, run.status = 'queued', 'queued'
+            elif REGISTRY[assignment.department_id]['handler'] == 'intake':
+                candidate.current_status = run.status = 'queued'
             elif REGISTRY[assignment.department_id]['handler'] == 'verify' and run.stage == 'verify':
                 candidate.current_status = run.status = 'verifying'
             db.commit()
@@ -237,13 +248,26 @@ def execute_claim(assignment_id, token):
                 stage = db.get(ResearchRun, rid).stage
             if handler == 'research' and stage not in ('verify', 'review'):
                 workflow.process_research_candidate(cid, rid, pv, stop_after_research=True)
+            elif handler == 'intake':
+                from .intelligence import process_intake, plan_from_brief
+                process_intake(cid, rid)
+                plan_from_brief(cid, rid)
             elif handler == 'verify' and stage != 'review':
                 workflow.verify_research_candidate(cid, rid)
             with SessionLocal() as db:
                 assignment, run = db.get(DepartmentAssignment, assignment_id), db.get(ResearchRun, rid)
                 if run.status == 'failed':
                     raise RuntimeError(run.error or 'Research handler failed; inspect the case audit.')
-                if handler == 'research':
+                if handler == 'intake':
+                    assignment.result = json.dumps({'assessment_id': rid, 'output_contract': 'IntakeBrief',
+                                                    'recipient': 'Chief of Staff', 'decision_request': False})
+                    assignment.next_action = 'Chief dispatches justified research; director reviews proposed facts and route-scoped questions.'
+                    transition(db, assignment, 'completed', 'Intake brief handed to Chief; questions routed to director inbox.', actor='Candidate Intelligence')
+                    if run.plan:
+                        enqueue(db, db.get(Candidate, cid), run, 'university_placement', (assignment.id,))
+                    else:
+                        db.get(Candidate, cid).responsible_role = 'Managing director'
+                elif handler == 'research':
                     if not run.proposals or run.stage not in ('verify', 'review'):
                         raise RuntimeError('Research handler did not persist its output contract.')
                     assignment.evidence_ids = json.dumps(list(db.scalars(select(Evidence.id).where(Evidence.run_id == rid))))
@@ -279,10 +303,13 @@ def execute_claim(assignment_id, token):
             assignment.blocker, assignment.next_action = message, 'Request reassessment.' if stale else 'Retry from persisted checkpoints within unchanged run limits.'
             if not stale:
                 candidate, run = db.get(Candidate, assignment.candidate_id), db.get(ResearchRun, assignment.assessment_id)
-                reason = run.error or message
+                reason = run.error or (str(exc) if isinstance(exc, RuntimeError) else f'{type(exc).__name__}: {message}')
                 candidate.current_status, candidate.error = 'failed', reason
                 run.status, run.error = 'failed', reason
                 assignment.blocker = reason
+                append_timeline(db, candidate.id, 'department_failed', 'System', reason,
+                                assessment_id=run.id, profile_version=run.profile_version,
+                                details={'assignment_id': assignment.id})
             assignment.lease_token = assignment.lease_until = None
             control = db.get(DispatchControl, 1)
             if control.lease_token == token:

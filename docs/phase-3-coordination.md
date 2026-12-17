@@ -1,5 +1,9 @@
 # Phase 3 handoff: Chief of Staff and department coordination
 
+Historical Phase 3 evidence follows. Candidate Intelligence is now activated by
+[Phase 4](phase-4-candidate-intelligence.md); use that handoff for current capabilities
+and the additional migration, without treating later roadmap phases as implemented.
+
 ## Baseline and scope
 
 Phase 1 inbox and Phase 2 memory were reconciled before editing: 32 baseline tests

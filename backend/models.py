@@ -249,3 +249,59 @@ class DispatchControl(Base):
     paused = Column(Boolean, default=False, nullable=False)
     lease_token = Column(String)
     lease_until = Column(String)
+
+
+class IntakeBrief(Base):
+    __tablename__ = 'intake_briefs'
+    id = Column(Integer, primary_key=True)
+    candidate_id = Column(Integer, ForeignKey('candidates.id'), nullable=False, index=True)
+    assessment_id = Column(Integer, ForeignKey('research_runs.id'), nullable=False, unique=True)
+    profile_version = Column(Integer, nullable=False)
+    content = Column(Text, nullable=False)
+    created_at = Column(String, default=now, nullable=False)
+
+
+class FactProposal(Base):
+    __tablename__ = 'fact_proposals'
+    __table_args__ = (
+        UniqueConstraint('assessment_id', 'proposal_key'),
+        CheckConstraint("status IN ('pending','accepted','rejected')", name='proposal_status'),
+    )
+    id = Column(Integer, primary_key=True)
+    candidate_id = Column(Integer, ForeignKey('candidates.id'), nullable=False, index=True)
+    assessment_id = Column(Integer, ForeignKey('research_runs.id'), nullable=False)
+    profile_version = Column(Integer, nullable=False)
+    proposal_key = Column(String, nullable=False)
+    category = Column(String, nullable=False)
+    label = Column(String, nullable=False)
+    value = Column(Text, nullable=False)
+    document_ref = Column(String, nullable=False)
+    source_quote = Column(Text, nullable=False)
+    supersedes_fact_id = Column(Integer, ForeignKey('candidate_facts.id'))
+    status = Column(String, default='pending', nullable=False)
+    linked_fact_id = Column(Integer, ForeignKey('candidate_facts.id'))
+    decided_at = Column(String)
+    created_at = Column(String, default=now, nullable=False)
+
+
+class IntakeRoute(Base):
+    __tablename__ = 'intake_routes'
+    __table_args__ = (
+        UniqueConstraint('assessment_id', 'track'),
+        CheckConstraint("state IN ('researchable','conditional','needs_refresh')", name='intake_route_state'),
+    )
+    id = Column(Integer, primary_key=True)
+    candidate_id = Column(Integer, ForeignKey('candidates.id'), nullable=False, index=True)
+    assessment_id = Column(Integer, ForeignKey('research_runs.id'), nullable=False)
+    track = Column(String, nullable=False)
+    priority = Column(String, nullable=False)
+    rationale = Column(Text, nullable=False)
+    sequencing = Column(Text, nullable=False)
+    categories = Column(Text, nullable=False)
+    fact_ids = Column(Text, nullable=False)
+    question_ids = Column(Text, nullable=False)
+    state = Column(String, nullable=False)
+    invalidated_by_fact_id = Column(Integer, ForeignKey('candidate_facts.id'))
+    invalidated_reason = Column(Text)
+    reused_from_assessment_id = Column(Integer, ForeignKey('research_runs.id'))
+    created_at = Column(String, default=now, nullable=False)

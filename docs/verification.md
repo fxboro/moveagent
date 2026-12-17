@@ -1,5 +1,35 @@
 # Verification
 
+## Phase 4 - Candidate Intelligence - 16 December 2026
+
+- Phase 1-3 baseline: **41 passed, 2 skipped**, clean worktree and no active Phase 2
+  writer found before editing.
+- Full isolated backend suite: **49 passed, 2 skipped**. New coverage proves
+  route-local offer questions do not block academic research, sourced pending
+  proposals cannot overwrite verified facts, explicit director decisions preserve
+  fact history, certificate revisions invalidate dependent research only,
+  independent fresh work can be carried into reassessment with new scoped evidence,
+  stale/certificate-dependent work is rerun, cross-case access is rejected,
+  interrupted Chief handoff is retry-safe, and additive migration rolls back
+  without removing prior records.
+- Frontend typecheck and final production build passed: **110 kB** first-load JS.
+- Design/OpenAPI syntax lint and exact generated-schema comparison passed.
+  Postman collection lint: four saved requests, no errors/warnings. Final local
+  synthetic run: **5 requests, 6 assertions, 0 failures**, including one bounded
+  asynchronous brief-poll repeat.
+- Production browser: 1440, 390 and 320 px plus 200% CSS-zoom stress check all
+  produced zero document/intake horizontal overflow. Proposal controls measured
+  at least 44 px high. Keyboard Tab/Enter rejected/accepted proposals, moved focus
+  to status, persisted profile v2 and exposed historical-brief/dependency warnings.
+  Stable case-opening/polling recorded zero console errors or HTTP responses >=400.
+- Modern Web Guidance informed the UI. No paid calls, outbound messages,
+  submissions, purchases, public deployment or cloud publication were performed;
+  no live consultancy database was used.
+- Native screen reader, actual browser zoom, automated Lighthouse/axe and paid live
+  reasoning remain unverified. See the [Phase 4 handoff](phase-4-candidate-intelligence.md)
+  for contracts, changed files, migration/rollback, reproduction, detailed evidence
+  and limitations.
+
 ## Phase 3 — department coordination — 16 December 2026
 
 - Phase 1/2 baseline: 32 tests passed before edits; clean synchronized worktree and

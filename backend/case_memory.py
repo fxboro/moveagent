@@ -176,6 +176,8 @@ def add_candidate_fact(
         candidate,
         f'Material fact added ({category.replace("_", " ")}: {label}). Request reassessment to refresh recommendations.',
     )
+    from .intelligence import invalidate_routes
+    invalidate_routes(db, candidate, fact)
     return fact
 
 
@@ -236,6 +238,8 @@ def correct_candidate_fact(
         candidate,
         f'Material fact corrected ({category.replace("_", " ")}: {label}). Request reassessment to refresh recommendations.',
     )
+    from .intelligence import invalidate_routes
+    invalidate_routes(db, candidate, replacement, existing)
     return replacement
 
 

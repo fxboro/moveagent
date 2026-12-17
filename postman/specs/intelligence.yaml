@@ -1,0 +1,92 @@
+openapi: 3.0.3
+info:
+  title: MoveAgent Phase 4 Candidate Intelligence
+  version: 1.0.0
+  description: Private loopback-only API. Proposals never automatically overwrite facts. Existing case memory and director approval gates remain authoritative.
+servers:
+  - url: http://127.0.0.1:8012
+paths:
+  /candidates/{cid}/intelligence:
+    parameters:
+      - $ref: '#/components/parameters/CandidateId'
+    get:
+      operationId: getCandidateIntelligence
+      summary: Read an assessment-scoped intake brief, proposed facts and route dependencies
+      parameters:
+        - name: assessment_id
+          in: query
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Brief may be null while queued or for historical pre-Phase-4 assessments. Facts and proposals retain separate verification states. Routes expose specific invalidation reasons.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [candidate_id, assessment_id, profile_version, brief, proposals, routes]
+                properties:
+                  candidate_id:
+                    type: integer
+                  assessment_id:
+                    type: integer
+                    nullable: true
+                  profile_version:
+                    type: integer
+                  brief:
+                    type: object
+                    nullable: true
+                  proposals:
+                    type: array
+                    items:
+                      type: object
+                  routes:
+                    type: array
+                    items:
+                      type: object
+        '404':
+          description: Case or assessment does not belong to this case
+  /candidates/{cid}/fact-proposals/{proposal_id}/decision:
+    parameters:
+      - $ref: '#/components/parameters/CandidateId'
+      - name: proposal_id
+        in: path
+        required: true
+        schema:
+          type: integer
+    post:
+      operationId: decideFactProposal
+      summary: Director accepts a sourced self-reported fact or rejects a proposal exactly once
+      description: Requires current assessment and expected profile version. Cannot auto-verify documents or replace verified facts. Use the existing explicit director fact-correction API for verified revisions.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action, expected_profile_version]
+              properties:
+                action:
+                  type: string
+                  enum: [accept, reject]
+                expected_profile_version:
+                  type: integer
+                  minimum: 1
+      responses:
+        '200':
+          description: Recorded decision with proposal ID, status, linked fact ID and new profile version
+        '403':
+          description: Model execution cannot record director decisions
+        '404':
+          description: Case or proposal not found in this case
+        '409':
+          description: Stale or already decided proposal, or a proposed change to a verified fact
+components:
+  parameters:
+    CandidateId:
+      name: cid
+      in: path
+      required: true
+      schema:
+        type: integer

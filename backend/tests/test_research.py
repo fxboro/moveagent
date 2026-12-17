@@ -8,7 +8,7 @@ from sqlalchemy import select
 from backend.app import app
 from backend.database import SessionLocal, Base, engine
 from backend.models import Candidate, ResearchRun, SourceDocument, AgentCheckpoint, ToolExecution
-from backend.schemas import RoutePlan, ResearchProposal, VerificationReport, Dossier
+from backend.schemas import IntakeAnalysis, RoutePlan, ResearchProposal, VerificationReport, Dossier
 from backend.research_tools import ResearchTools, source_url
 from backend import research_workflow as workflow, agent_loop, research_tools
 
@@ -45,6 +45,10 @@ def mock_stages(monkeypatch, verdict='supported', fail_once=False):
     calls = []
     def run(rid, stage, instruction, payload, schema, tools, allowed):
         calls.append((stage, payload))
+        if stage == 'intake':
+            return IntakeAnalysis(
+                interests=[dict(track=r.track, document_ref='cv', source_quote=payload['cv']) for r in plan_data().recommendations],
+                conflicts=[], questions=[], limitations=['Synthetic stage fixture, not route advice.'])
         if stage == 'plan':
             return plan_data()
         if stage == 'research':
@@ -81,7 +85,7 @@ def test_mixed_route_handoff_and_human_gate(monkeypatch):
         detail = client.get(f'/candidates/{cid}').json()
         assert detail['current_status'] == 'completed'
         assert len(detail['dossiers']) == 3
-        assert [c[0] for c in calls] == ['plan', 'research', 'verify', 'draft']
+        assert [c[0] for c in calls] == ['intake', 'plan', 'research', 'verify', 'draft']
         assert client.get(f'/candidates/{cid}/export/pdf').content.startswith(b'%PDF')
 
 

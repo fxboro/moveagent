@@ -22,6 +22,9 @@ from .schemas import (
     DepartmentDetail,
     DepartmentRegistry,
     DispatchView,
+    IntelligenceView,
+    ProposalDecision,
+    ProposalDecisionView,
 )
 from .research_workflow import process_research_candidate, draft_research_candidate, get_run, research_detail, eligible_now
 from .agents import mode, process_candidate, draft_candidate, log
@@ -36,8 +39,8 @@ from .case_memory import (
     correct_candidate_fact,
     seed_intake_memory,
 )
-from .migrations import upgrade_case_inbox, upgrade_candidate_memory, upgrade_department_coordination
-from . import coordination
+from .migrations import upgrade_case_inbox, upgrade_candidate_memory, upgrade_department_coordination, upgrade_candidate_intelligence
+from . import coordination, intelligence
 from .scraper import query_anabin_on_demand
 from .document_builder import compile_premium_watermarked_pdf, compile_editable_word_doc
 
@@ -47,6 +50,7 @@ async def lifespan(app):
     upgrade_case_inbox(engine)
     upgrade_candidate_memory(engine)
     upgrade_department_coordination(engine)
+    upgrade_candidate_intelligence(engine)
     with SessionLocal() as db:
         interrupted = list(db.scalars(select(Candidate).where(Candidate.current_status.in_(['queued', 'triage', 'matching', 'approved', 'drafting', 'researching', 'verifying']))))
         for candidate in interrupted:
@@ -122,10 +126,11 @@ def dispatch_assessment(cid: int, background: BackgroundTasks, db: Session = Dep
     run = get_run(db, cid)
     existing = db.scalar(select(DepartmentAssignment).where(
         DepartmentAssignment.assessment_id == (run.id if run else None),
-        DepartmentAssignment.department_id == 'university_placement'))
+        DepartmentAssignment.department_id.in_(['candidate_intelligence', 'university_placement'])
+    ).order_by(DepartmentAssignment.id))
     if not run or (not existing and candidate.current_status != 'queued'):
         raise HTTPException(409, 'Only the current queued research assessment can be dispatched')
-    assignment = coordination.enqueue(db, candidate, run)
+    assignment = coordination.enqueue(db, candidate, run, existing.department_id if existing else 'candidate_intelligence')
     db.commit()
     result = coordination.assignment_record(db, assignment)
     background.add_task(coordination.run_worker)
@@ -166,7 +171,7 @@ def triage_new_candidate(payload: CandidateCreate, background: BackgroundTasks, 
     seed_intake_memory(db, candidate, assessment_id=run.id if run else None)
     log(db, candidate.id, 'Intake', 'Candidate queued for assessment.')
     if run:
-        coordination.enqueue(db, candidate, run)
+        coordination.enqueue(db, candidate, run, 'candidate_intelligence')
     db.commit()
     if payload.workflow == 'research':
         background.add_task(coordination.run_worker)
@@ -203,6 +208,7 @@ def candidate_detail(cid: int, assessment_id: int | None = None, db: Session = D
         'assessments': assessment_summaries(db, cid),
         'assessment_comparison': compare_assessments(db, cid, to_run_id=viewed_run.id) if viewed_run else None,
         'case_record': case_record_detail(db, cid),
+        'intelligence': intelligence.intelligence_detail(db, candidate, viewed_run),
         'triage_matrix': record(score) if score else None,
         'matches': [record(m) for m in db.scalars(select(UniversityMatch).where(UniversityMatch.candidate_id == cid).order_by(UniversityMatch.id))],
         'dossiers': [record(d) for d in dossiers],
@@ -214,8 +220,29 @@ def get_case_record(cid: int, db: Session = Depends(get_db)):
     require_candidate(db, cid)
     return case_record_detail(db, cid)
 
+
+@app.get('/candidates/{cid}/intelligence', response_model=IntelligenceView)
+def get_intelligence(cid: int, assessment_id: int | None = None, db: Session = Depends(get_db)):
+    candidate = require_candidate(db, cid)
+    run = get_run(db, cid, assessment_id)
+    if assessment_id is not None and run is None:
+        raise HTTPException(404, 'Assessment not found for this case')
+    return intelligence.intelligence_detail(db, candidate, run)
+
+
+@app.post('/candidates/{cid}/fact-proposals/{proposal_id}/decision', response_model=ProposalDecisionView)
+def decide_fact_proposal(cid: int, proposal_id: int, payload: ProposalDecision, db: Session = Depends(get_db)):
+    coordination.director_only()
+    coordination.lock(db)
+    result = intelligence.decide_proposal(db, require_candidate(db, cid), proposal_id, payload)
+    db.commit()
+    return result
+
+
 @app.post('/candidates/{cid}/facts', status_code=201)
 def create_fact(cid: int, payload: CandidateFactCreate, db: Session = Depends(get_db)):
+    coordination.director_only()
+    coordination.lock(db)
     candidate = require_candidate(db, cid)
     fact = add_candidate_fact(
         db,
@@ -233,6 +260,8 @@ def create_fact(cid: int, payload: CandidateFactCreate, db: Session = Depends(ge
 
 @app.post('/candidates/{cid}/facts/{fact_id}/correct', status_code=201)
 def correct_fact(cid: int, fact_id: int, payload: CandidateFactCreate, db: Session = Depends(get_db)):
+    coordination.director_only()
+    coordination.lock(db)
     candidate = require_candidate(db, cid)
     try:
         fact = correct_candidate_fact(
@@ -256,6 +285,8 @@ def correct_fact(cid: int, fact_id: int, payload: CandidateFactCreate, db: Sessi
 
 @app.post('/candidates/{cid}/questions/{qid}/answer')
 def answer_question(cid: int, qid: int, payload: QuestionAnswerRequest, db: Session = Depends(get_db)):
+    coordination.director_only()
+    coordination.lock(db)
     candidate = require_candidate(db, cid)
     try:
         question, fact = answer_case_question(
@@ -425,7 +456,7 @@ def _start_versioned_reassessment(cid: int, background: BackgroundTasks, db: Ses
         profile_version=candidate.profile_version,
         details={'previous_assessment_id': prev.id, 'new_assessment_id': new_run.id},
     )
-    coordination.enqueue(db, candidate, new_run)
+    coordination.enqueue(db, candidate, new_run, 'candidate_intelligence')
     db.commit()
     background.add_task(coordination.run_worker)
     return {'status': 'queued', 'assessment_id': new_run.id, 'version': new_run.version, 'profile_version': candidate.profile_version}

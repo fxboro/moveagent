@@ -59,7 +59,7 @@ class DepartmentRole(StrictModel):
     success_measure: str
     enabled: bool
     implementation: Literal['operational', 'planned']
-    handler: Literal['research', 'verify'] | None
+    handler: Literal['intake', 'research', 'verify'] | None
     accountable_to: str
 
 class DepartmentSummary(DepartmentRole):
@@ -277,6 +277,125 @@ class QuestionAnswerRequest(StrictModel):
 class ReassessRequest(StrictModel):
     reason: str | None = Field(default=None, max_length=500)
     expected_profile_version: int | None = None
+
+
+class CaseDocumentArgs(StrictModel):
+    document_ref: str = Field(max_length=80, description='cv or fact:<authorized fact ID>. No paths or URLs.')
+
+
+class ProposedFactArgs(StrictModel):
+    category: FactCategory
+    label: str = Field(min_length=2, max_length=160)
+    value: str = Field(min_length=1, max_length=2000)
+    document_ref: str = Field(max_length=80)
+    source_quote: str = Field(min_length=3, max_length=2000)
+    supersedes_fact_id: int | None = None
+
+
+class IntakeInterest(CaseDocumentArgs):
+    track: Track
+    source_quote: str = Field(min_length=3, max_length=1000)
+
+
+class IntakeConflict(StrictModel):
+    fact_ids: list[int] = Field(min_length=1, max_length=8)
+    proposal_ids: list[int] = Field(default_factory=list, max_length=8)
+    reason: str = Field(min_length=10, max_length=600)
+    affected_tracks: list[Track] = Field(min_length=1, max_length=6)
+
+
+class IntakeQuestion(StrictModel):
+    category: FactCategory
+    question: str = Field(min_length=10, max_length=600)
+    affected_tracks: list[Track] = Field(max_length=6)
+    decision_impact: str = Field(min_length=10, max_length=600)
+
+
+class IntakeAnalysis(StrictModel):
+    interests: list[IntakeInterest] = Field(max_length=6)
+    conflicts: list[IntakeConflict] = Field(max_length=12)
+    questions: list[IntakeQuestion] = Field(max_length=12)
+    limitations: list[str] = Field(max_length=10)
+
+
+class ProposalDecision(StrictModel):
+    action: Literal['accept', 'reject']
+    expected_profile_version: int = Field(ge=1)
+
+
+class ProposalView(StrictModel):
+    id: int
+    category: FactCategory
+    label: str
+    value: str
+    document_ref: str
+    source_quote: str
+    supersedes_fact_id: int | None
+    status: Literal['pending', 'accepted', 'rejected']
+    linked_fact_id: int | None
+    profile_version: int
+    created_at: str
+    decided_at: str | None
+
+
+class IntakeRouteView(StrictModel):
+    id: int
+    track: Track
+    priority: Literal['primary', 'complementary', 'alternative']
+    rationale: str
+    sequencing: str
+    categories: list[FactCategory]
+    fact_ids: list[int]
+    question_ids: list[int]
+    state: Literal['researchable', 'conditional', 'needs_refresh']
+    invalidated_by_fact_id: int | None
+    invalidated_reason: str | None
+    reused_from_assessment_id: int | None
+
+
+class IntakeBriefItem(StrictModel):
+    fact_id: int | None
+    proposal_id: int | None
+    label: str
+    value: str | None
+    verification_state: Literal['unknown', 'self_reported', 'verified_document', 'proposed_statement']
+    document_ref: str
+    source_quote: str | None
+    origin: FactOrigin
+    version: int
+
+
+class BriefQuestion(IntakeQuestion):
+    question_id: int | None = None
+
+
+class IntakeBriefView(StrictModel):
+    id: int
+    profile_version: int
+    created_at: str
+    is_outdated: bool
+    sections: dict[FactCategory, list[IntakeBriefItem]]
+    interests: list[IntakeInterest]
+    conflicts: list[IntakeConflict]
+    questions: list[BriefQuestion]
+    limitations: list[str]
+    note: str
+
+
+class IntelligenceView(StrictModel):
+    candidate_id: int
+    assessment_id: int | None
+    profile_version: int
+    brief: IntakeBriefView | None
+    proposals: list[ProposalView]
+    routes: list[IntakeRouteView]
+
+
+class ProposalDecisionView(StrictModel):
+    proposal_id: int
+    status: Literal['accepted', 'rejected']
+    fact_id: int | None
+    profile_version: int
 
 
 CaseQueue = Literal['my_decisions', 'missing_information', 'agents_working', 'failed_jobs', 'drafts_ready']

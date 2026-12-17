@@ -25,7 +25,7 @@ Open http://127.0.0.1:3000. The database is created automatically at `backend/pr
 
 ## Execution modes
 
-Default `AGENT_MODE=demo` shows explicitly illustrative scores and a mixed-route plan without credentials. It stops at needs_review because no live evidence has been gathered. Existing legacy candidates retain the previous ten-choice demonstration workflow.
+Default `AGENT_MODE=demo` builds a labelled local intake illustration from literal CV/fact cues without credentials. New assessments show zero/unassessed scores, propose statements for director review and research only the indicated interests. They stop at needs_review because no live evidence has been gathered. Existing legacy candidates retain the previous ten-choice demonstration workflow.
 
 To enable live specialists, set `AGENT_MODE=live` and `OPENAI_API_KEY` in `backend/.env`, then restart the backend. Add `BRAVE_SEARCH_API_KEY` for search. For browser rendering, set `RESEARCH_BROWSER_CHANNEL=chrome` for installed Chrome or run `.venv/Scripts/python.exe -m playwright install chromium` for bundled Chromium. Profile text is sent to OpenAI in live mode. GPT-4o uses a bounded, persisted tool loop. Missing credentials fail visibly; live mode never silently falls back to fabricated results. See [agent research](docs/agent-research.md) for capabilities, budgets and source policies.
 
@@ -33,7 +33,7 @@ To enable live specialists, set `AGENT_MODE=live` and `OPENAI_API_KEY` in `backe
 
 1. Start in the case inbox. Filter My decisions, Missing information, Agents working, Failed jobs or Drafts ready; search all case summaries without loading every profile body. Candidate portfolio uses the same searchable all-case view, and Document studio lists completed drafts.
 2. Add a name, German level and extracted CV/transcript text (or a `.txt` file).
-3. Review the orchestrator's recommended routes, combinations and missing facts. The specialist researches those tracks with official sources.
+3. Review the Candidate Intelligence intake brief, source references, conflicting statements and proposed facts. Accepting a proposal records a self-reported statement, never a verified document. The Chief selects justified research tracks and explains sequencing; questions go to the director inbox and do not block unrelated routes.
 4. Inspect source excerpts, candidate facts and verification results. Select supported options, acknowledge uncertainty and record a review note to release drafting. Unsupported options stay blocked. Retry resumes unchanged failed checkpoints; versioned reassessment preserves historical artifacts and approvals with a separate budget.
 5. Review route-specific letters or preparation notes and an enquiry email. Export as watermarked PDF or editable DOCX. Nothing is sent or submitted externally.
 6. Run on-demand Anabin, ZAB or migration portal checks. These report reachability and direct you to manual review, not an automatic recognition determination.
@@ -47,16 +47,24 @@ double-count a case. Legacy ten-choice approval remains in its original componen
 
 Phase 3 adds a **Departments** view beside the existing inbox. The Chief of Staff
 persists research assignments, evidence handoffs to QA and director decision
-requests. University Placement (the existing mixed-route specialist adapter) and QA
-are operational; the other seven roles are planned. Pause/resume, bounded retries
+requests. Candidate Intelligence, University Placement (the existing mixed-route
+specialist adapter) and QA are operational; the other six roles are planned. Pause/resume, bounded retries
 and handoff inspection do not bypass approvals. See the [Phase 3 handoff](docs/phase-3-coordination.md)
 for contracts, recovery, isolated demonstrations, rollback and limitations.
+
+Phase 4 adds the sourced intake brief, director-reviewed fact proposals and explicit
+route dependencies on the same case record. A certificate revision invalidates its
+dependent routes; safe independent research can be retained in the next assessment
+with original source dates, fresh QA and a new director decision. Existing approval
+envelopes still become outdated after a material fact change. See the
+[Phase 4 handoff](docs/phase-4-candidate-intelligence.md).
 
 On startup, `backend/migrations.py` idempotently applies:
 
 1. `upgrade_case_inbox`: adds nullable `responsible_role` and `due_at` columns to `candidates`.
 2. `upgrade_candidate_memory`: adds `profile_version` and `active_run_id` to `candidates`, `run_id` to `generated_dossiers`, removes the single-run `UNIQUE(candidate_id)` constraint on `research_runs` (adding version/outdated/superseding columns while preserving all existing rows and IDs), and creates `candidate_facts`, `case_timeline` and `case_questions`.
 3. `upgrade_department_coordination`: adds `department_assignments`, `assignment_events` and `dispatch_control`. No existing record or approval is rewritten and no historical assessment is automatically dispatched.
+4. `upgrade_candidate_intelligence`: adds `intake_briefs`, `fact_proposals` and `intake_routes`. No historical fact, case, assessment or approval is rewritten or automatically dispatched. Follow the Phase 4 handoff for its private-backup and rollback procedure before rolling earlier phases back.
 
 Existing records are preserved intact. Back up `backend/premium_consultancy.db` before changing application versions.
 

@@ -364,6 +364,119 @@
         }
       }
     },
+    "/candidates/{cid}/intelligence": {
+      "get": {
+        "summary": "Get Intelligence",
+        "operationId": "get_intelligence_candidates__cid__intelligence_get",
+        "parameters": [
+          {
+            "name": "cid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Cid"
+            }
+          },
+          {
+            "name": "assessment_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Assessment Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntelligenceView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/candidates/{cid}/fact-proposals/{proposal_id}/decision": {
+      "post": {
+        "summary": "Decide Fact Proposal",
+        "operationId": "decide_fact_proposal_candidates__cid__fact_proposals__proposal_id__decision_post",
+        "parameters": [
+          {
+            "name": "cid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Cid"
+            }
+          },
+          {
+            "name": "proposal_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Proposal Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProposalDecision"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalDecisionView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/candidates/{cid}/facts": {
       "post": {
         "summary": "Create Fact",
@@ -1305,6 +1418,72 @@
         ],
         "title": "AssignmentView"
       },
+      "BriefQuestion": {
+        "properties": {
+          "category": {
+            "type": "string",
+            "enum": [
+              "education",
+              "subject_credits",
+              "experience",
+              "languages",
+              "career_goals",
+              "location_preferences",
+              "funding",
+              "offer_details"
+            ],
+            "title": "Category"
+          },
+          "question": {
+            "type": "string",
+            "maxLength": 600,
+            "minLength": 10,
+            "title": "Question"
+          },
+          "affected_tracks": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "masters",
+                "bachelors",
+                "ausbildung",
+                "skilled_work",
+                "opportunity_card",
+                "blue_card"
+              ]
+            },
+            "type": "array",
+            "maxItems": 6,
+            "title": "Affected Tracks"
+          },
+          "decision_impact": {
+            "type": "string",
+            "maxLength": 600,
+            "minLength": 10,
+            "title": "Decision Impact"
+          },
+          "question_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "category",
+          "question",
+          "affected_tracks",
+          "decision_impact"
+        ],
+        "title": "BriefQuestion"
+      },
       "CandidateCreate": {
         "properties": {
           "name": {
@@ -1831,6 +2010,7 @@
               {
                 "type": "string",
                 "enum": [
+                  "intake",
                   "research",
                   "verify"
                 ]
@@ -1921,6 +2101,7 @@
               {
                 "type": "string",
                 "enum": [
+                  "intake",
                   "research",
                   "verify"
                 ]
@@ -2091,6 +2272,632 @@
           "question"
         ],
         "title": "InboxQuestion"
+      },
+      "IntakeBriefItem": {
+        "properties": {
+          "fact_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fact Id"
+          },
+          "proposal_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposal Id"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          },
+          "verification_state": {
+            "type": "string",
+            "enum": [
+              "unknown",
+              "self_reported",
+              "verified_document",
+              "proposed_statement"
+            ],
+            "title": "Verification State"
+          },
+          "document_ref": {
+            "type": "string",
+            "title": "Document Ref"
+          },
+          "source_quote": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Quote"
+          },
+          "origin": {
+            "type": "string",
+            "enum": [
+              "cv_intake",
+              "candidate_statement",
+              "consultant_note",
+              "verified_document",
+              "question_answer"
+            ],
+            "title": "Origin"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "fact_id",
+          "proposal_id",
+          "label",
+          "value",
+          "verification_state",
+          "document_ref",
+          "source_quote",
+          "origin",
+          "version"
+        ],
+        "title": "IntakeBriefItem"
+      },
+      "IntakeBriefView": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "profile_version": {
+            "type": "integer",
+            "title": "Profile Version"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "is_outdated": {
+            "type": "boolean",
+            "title": "Is Outdated"
+          },
+          "sections": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/IntakeBriefItem"
+              },
+              "type": "array"
+            },
+            "propertyNames": {
+              "enum": [
+                "education",
+                "subject_credits",
+                "experience",
+                "languages",
+                "career_goals",
+                "location_preferences",
+                "funding",
+                "offer_details"
+              ]
+            },
+            "type": "object",
+            "title": "Sections"
+          },
+          "interests": {
+            "items": {
+              "$ref": "#/components/schemas/IntakeInterest"
+            },
+            "type": "array",
+            "title": "Interests"
+          },
+          "conflicts": {
+            "items": {
+              "$ref": "#/components/schemas/IntakeConflict"
+            },
+            "type": "array",
+            "title": "Conflicts"
+          },
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/BriefQuestion"
+            },
+            "type": "array",
+            "title": "Questions"
+          },
+          "limitations": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Limitations"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "profile_version",
+          "created_at",
+          "is_outdated",
+          "sections",
+          "interests",
+          "conflicts",
+          "questions",
+          "limitations",
+          "note"
+        ],
+        "title": "IntakeBriefView"
+      },
+      "IntakeConflict": {
+        "properties": {
+          "fact_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "maxItems": 8,
+            "minItems": 1,
+            "title": "Fact Ids"
+          },
+          "proposal_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "maxItems": 8,
+            "title": "Proposal Ids"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 600,
+            "minLength": 10,
+            "title": "Reason"
+          },
+          "affected_tracks": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "masters",
+                "bachelors",
+                "ausbildung",
+                "skilled_work",
+                "opportunity_card",
+                "blue_card"
+              ]
+            },
+            "type": "array",
+            "maxItems": 6,
+            "minItems": 1,
+            "title": "Affected Tracks"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "fact_ids",
+          "reason",
+          "affected_tracks"
+        ],
+        "title": "IntakeConflict"
+      },
+      "IntakeInterest": {
+        "properties": {
+          "document_ref": {
+            "type": "string",
+            "maxLength": 80,
+            "title": "Document Ref",
+            "description": "cv or fact:<authorized fact ID>. No paths or URLs."
+          },
+          "track": {
+            "type": "string",
+            "enum": [
+              "masters",
+              "bachelors",
+              "ausbildung",
+              "skilled_work",
+              "opportunity_card",
+              "blue_card"
+            ],
+            "title": "Track"
+          },
+          "source_quote": {
+            "type": "string",
+            "maxLength": 1000,
+            "minLength": 3,
+            "title": "Source Quote"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "document_ref",
+          "track",
+          "source_quote"
+        ],
+        "title": "IntakeInterest"
+      },
+      "IntakeRouteView": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "track": {
+            "type": "string",
+            "enum": [
+              "masters",
+              "bachelors",
+              "ausbildung",
+              "skilled_work",
+              "opportunity_card",
+              "blue_card"
+            ],
+            "title": "Track"
+          },
+          "priority": {
+            "type": "string",
+            "enum": [
+              "primary",
+              "complementary",
+              "alternative"
+            ],
+            "title": "Priority"
+          },
+          "rationale": {
+            "type": "string",
+            "title": "Rationale"
+          },
+          "sequencing": {
+            "type": "string",
+            "title": "Sequencing"
+          },
+          "categories": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "education",
+                "subject_credits",
+                "experience",
+                "languages",
+                "career_goals",
+                "location_preferences",
+                "funding",
+                "offer_details"
+              ]
+            },
+            "type": "array",
+            "title": "Categories"
+          },
+          "fact_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Fact Ids"
+          },
+          "question_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Question Ids"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "researchable",
+              "conditional",
+              "needs_refresh"
+            ],
+            "title": "State"
+          },
+          "invalidated_by_fact_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invalidated By Fact Id"
+          },
+          "invalidated_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invalidated Reason"
+          },
+          "reused_from_assessment_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reused From Assessment Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "track",
+          "priority",
+          "rationale",
+          "sequencing",
+          "categories",
+          "fact_ids",
+          "question_ids",
+          "state",
+          "invalidated_by_fact_id",
+          "invalidated_reason",
+          "reused_from_assessment_id"
+        ],
+        "title": "IntakeRouteView"
+      },
+      "IntelligenceView": {
+        "properties": {
+          "candidate_id": {
+            "type": "integer",
+            "title": "Candidate Id"
+          },
+          "assessment_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assessment Id"
+          },
+          "profile_version": {
+            "type": "integer",
+            "title": "Profile Version"
+          },
+          "brief": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IntakeBriefView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "proposals": {
+            "items": {
+              "$ref": "#/components/schemas/ProposalView"
+            },
+            "type": "array",
+            "title": "Proposals"
+          },
+          "routes": {
+            "items": {
+              "$ref": "#/components/schemas/IntakeRouteView"
+            },
+            "type": "array",
+            "title": "Routes"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "candidate_id",
+          "assessment_id",
+          "profile_version",
+          "brief",
+          "proposals",
+          "routes"
+        ],
+        "title": "IntelligenceView"
+      },
+      "ProposalDecision": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "accept",
+              "reject"
+            ],
+            "title": "Action"
+          },
+          "expected_profile_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expected Profile Version"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action",
+          "expected_profile_version"
+        ],
+        "title": "ProposalDecision"
+      },
+      "ProposalDecisionView": {
+        "properties": {
+          "proposal_id": {
+            "type": "integer",
+            "title": "Proposal Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "rejected"
+            ],
+            "title": "Status"
+          },
+          "fact_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fact Id"
+          },
+          "profile_version": {
+            "type": "integer",
+            "title": "Profile Version"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "proposal_id",
+          "status",
+          "fact_id",
+          "profile_version"
+        ],
+        "title": "ProposalDecisionView"
+      },
+      "ProposalView": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "education",
+              "subject_credits",
+              "experience",
+              "languages",
+              "career_goals",
+              "location_preferences",
+              "funding",
+              "offer_details"
+            ],
+            "title": "Category"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "value": {
+            "type": "string",
+            "title": "Value"
+          },
+          "document_ref": {
+            "type": "string",
+            "title": "Document Ref"
+          },
+          "source_quote": {
+            "type": "string",
+            "title": "Source Quote"
+          },
+          "supersedes_fact_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supersedes Fact Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "accepted",
+              "rejected"
+            ],
+            "title": "Status"
+          },
+          "linked_fact_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linked Fact Id"
+          },
+          "profile_version": {
+            "type": "integer",
+            "title": "Profile Version"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "category",
+          "label",
+          "value",
+          "document_ref",
+          "source_quote",
+          "supersedes_fact_id",
+          "status",
+          "linked_fact_id",
+          "profile_version",
+          "created_at",
+          "decided_at"
+        ],
+        "title": "ProposalView"
       },
       "QuestionAnswerRequest": {
         "properties": {

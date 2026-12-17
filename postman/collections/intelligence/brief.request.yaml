@@ -1,0 +1,27 @@
+$kind: http-request
+method: GET
+url: '{{base_url}}/candidates/{{cid}}/intelligence'
+order: 3000
+scripts:
+  - type: afterResponse
+    language: text/javascript
+    code: |-
+      const body = pm.response.json();
+      const polls = Number(pm.collectionVariables.get("polls"));
+      if ((!body.brief || !body.routes.length) && polls < 20) {
+        pm.collectionVariables.set("polls", String(polls + 1));
+        pm.execution.setNextRequest(pm.info.requestId);
+      } else {
+        pm.test("Brief is scoped to the synthetic case", () => {
+          pm.response.to.have.status(200);
+          pm.expect(body.candidate_id).to.eql(Number(pm.collectionVariables.get("cid")));
+          pm.expect(body.brief.sections).to.have.all.keys("career_goals","education","subject_credits","experience","languages","funding","location_preferences","offer_details");
+        });
+        pm.test("Academic research is independent of the unknown offer", () => {
+          pm.expect(body.routes.some(r => r.track === "masters" && r.state !== "needs_refresh")).to.eql(true);
+          pm.expect(body.brief.questions.some(q => q.category === "offer_details" && !q.affected_tracks.includes("masters"))).to.eql(true);
+        });
+        pm.test("No proposed fact is automatically accepted", () => {
+          pm.expect(body.proposals.every(p => p.status === "pending")).to.eql(true);
+        });
+      }
