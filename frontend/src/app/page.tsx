@@ -14,6 +14,7 @@ import {
   Plus,
   Radio,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Upload,
   Users,
@@ -22,14 +23,15 @@ import {
 import AssessmentComparisonPanel from './components/AssessmentComparison';
 import CaseInboxView from './components/CaseInbox';
 import Departments from './components/Departments';
+import ModelSettings from './components/ModelSettings';
 import IntakeBriefPanel from './components/IntakeBrief';
 import CaseRecordPanel, { type AnswerPayload, type FactPayload } from './components/CaseRecord';
 import OpportunityMatrix from './components/OpportunityMatrix';
 import UniversityApproval from './components/UniversityApproval';
 import ResearchReview from './components/ResearchReview';
-import { api, type CaseInbox, type CaseSummary, type Detail } from './types';
+import { api, type CaseInbox, type CaseSummary, type Detail, type PrivacyHealth } from './types';
 
-type Tab = 'overview' | 'candidates' | 'dossiers' | 'review' | 'departments';
+type Tab = 'overview' | 'candidates' | 'dossiers' | 'review' | 'departments' | 'models';
 
 export default function CommandCenter() {
   const [inbox, setInbox] = useState<CaseInbox | null>(null);
@@ -39,6 +41,9 @@ export default function CommandCenter() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [showIntake, setShowIntake] = useState(false);
+  const [privacyHealth, setPrivacyHealth] = useState<PrivacyHealth | null>(null);
+  const intakeModalRef = useRef<HTMLElement | null>(null);
+  const intakeTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [name, setName] = useState('');
   const [cv, setCv] = useState('');
   const [language, setLanguage] = useState('None');
@@ -74,6 +79,50 @@ export default function CommandCenter() {
       window.clearInterval(timer);
     };
   }, [refresh]);
+
+  useEffect(() => {
+    let mounted = true;
+    const loadPrivacy = () => api<PrivacyHealth>('/health').then(data => {
+      if (mounted) setPrivacyHealth(data);
+    }).catch(() => {
+      if (mounted) setPrivacyHealth(null);
+    });
+    void loadPrivacy();
+    return () => { mounted = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!showIntake) return;
+    const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const modal = intakeModalRef.current;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !busy) {
+        event.preventDefault();
+        setShowIntake(false);
+        return;
+      }
+      if (event.key !== 'Tab' || !modal) return;
+      const controls = Array.from(modal.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), a[href]',
+      ));
+      if (controls.length === 0) return;
+      const first = controls[0];
+      const last = controls[controls.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      if (previouslyFocused && document.contains(previouslyFocused)) previouslyFocused.focus();
+      else intakeTriggerRef.current?.focus();
+    };
+  }, [showIntake, busy]);
 
   useEffect(() => {
     setDetail(null);
@@ -201,10 +250,11 @@ export default function CommandCenter() {
   const navigation = [
     { id: 'overview' as const, label: 'Command center', icon: LayoutDashboard },
     { id: 'departments' as const, label: 'Departments', icon: Radio },
+    { id: 'models' as const, label: 'Model settings', icon: SlidersHorizontal },
     { id: 'candidates' as const, label: 'Candidate portfolio', icon: Users },
     { id: 'dossiers' as const, label: 'Document studio', icon: FileText },
   ];
-  const pageTitle = tab === 'departments' ? 'Departments' : tab === 'dossiers'
+  const pageTitle = tab === 'departments' ? 'Departments' : tab === 'models' ? 'Model settings' : tab === 'dossiers'
     ? 'Document studio'
     : tab === 'candidates'
       ? 'Candidate portfolio'
@@ -233,15 +283,25 @@ export default function CommandCenter() {
     <div className="main-shell">
       <header className="topbar">
         <div><span className="muted">Workspace</span><span className="slash">/</span>{pageTitle}</div>
-        <div className="topbar-right"><span className="status-dot" />{inbox ? `${inbox.mode === 'demo' ? 'Demo' : 'Live'} mode` : 'Connecting'}<a href="#market" aria-label="View market updates"><Bell size={18} /></a><span className="avatar">MA</span></div>
+        <div className="topbar-right"><span className="status-dot" />{inbox ? `${inbox.mode === 'demo' ? 'Demo' : 'Live'} mode` : 'Connecting'}
+          {privacyHealth && <span className="privacy-status" title={`${privacyHealth.privacy_policy} · ${privacyHealth.local_inference.status}`}>
+            {privacyHealth.privacy_policy.replaceAll('_', '-')}
+          </span>}
+          <a href="#market" aria-label="View market updates"><Bell size={18} /></a><span className="avatar">MA</span></div>
       </header>
       <main>
         <div className="page-heading">
-          <div><span className="eyebrow gold">PRECISION PLACEMENT. EXCEPTIONAL FUTURES.</span><h1>{pageTitle}<span className="gold">.</span></h1><p>{tab === 'departments' ? 'Accountable roles, persisted handoffs and director control.' : tab === 'overview' ? 'Start with the next decision, not a candidate dropdown.' : tab === 'review' ? 'Review the selected case, evidence and approval state.' : 'Search persisted cases without exposing profile bodies.'}</p></div>
-          <button className="primary" onClick={() => setShowIntake(true)}><Plus size={17} /> New candidate</button>
+          <div><span className="eyebrow gold">PRECISION PLACEMENT. EXCEPTIONAL FUTURES.</span><h1>{pageTitle}<span className="gold">.</span></h1><p>{tab === 'departments' ? 'Accountable roles, persisted handoffs and director control.' : tab === 'models' ? 'Tested routes, spending ceilings and policy rollback.' : tab === 'overview' ? 'Start with the next decision, not a candidate dropdown.' : tab === 'review' ? 'Review the selected case, evidence and approval state.' : 'Search persisted cases without exposing profile bodies.'}</p></div>
+          <button ref={intakeTriggerRef} className="primary" onClick={() => setShowIntake(true)}><Plus size={17} /> New candidate</button>
         </div>
         {error && <div className="error" role="alert">{error}<button onClick={() => { setError(''); void refresh().catch(e => setError(e.message)); }} aria-label="Retry connection">Retry</button></div>}
         {inbox?.mode === 'demo' && <div className="demo-banner"><Sparkles size={15} /> Demonstration workspace — demo cases cannot authorize live research or drafting. Live GPT-4o requires backend configuration.</div>}
+        {privacyHealth?.privacy_policy === 'local_only' && <div className="demo-banner" role="status">
+          <ShieldCheck size={15} /> Local-only extraction — model calls and external tools are blocked. {privacyHealth.local_inference.setup || 'Loopback inference is available.'}
+        </div>}
+        {privacyHealth?.privacy_policy === 'hybrid' && <div className="demo-banner" role="status">
+          <ShieldCheck size={15} /> Hybrid policy — candidate text and local transcripts stay local; cloud stages receive only authorized fields. External tools are disabled.
+        </div>}
 
         {tab === 'departments' && <Departments onOpenCase={id => {
           setSelectedId(id);
@@ -249,6 +309,8 @@ export default function CommandCenter() {
           setTab('review');
           pendingScroll.current = true;
         }} />}
+
+        {tab === 'models' && <ModelSettings />}
 
         {tab === 'overview' && <>
           <div className="stats">
@@ -418,10 +480,12 @@ export default function CommandCenter() {
     {showIntake && <div className="modal-backdrop" onClick={event => {
       if (event.target === event.currentTarget && !busy) setShowIntake(false);
     }}>
-      <section className="modal" role="dialog" aria-modal="true" aria-labelledby="intake-title">
+      <section ref={intakeModalRef} className="modal" role="dialog" aria-modal="true" aria-labelledby="intake-title">
         <button className="close" aria-label="Close intake" disabled={busy} onClick={() => setShowIntake(false)}><X size={20} /></button>
         <span className="eyebrow gold">CANDIDATE INTAKE</span><h2 id="intake-title">The next chapter starts here.</h2>
         <p>Paste extracted CV or transcript text. Profiles remain in your local database; live mode sends them to OpenAI for assessment.</p>
+        {privacyHealth?.privacy_policy === 'local_only' && <p role="status" className="gold">Local-only policy active. MoveAgent will not send this text to OpenAI or external tools.</p>}
+        {privacyHealth?.privacy_policy === 'hybrid' && <p role="status" className="gold">Hybrid policy active. Local extraction receives the text; cloud stages receive only authorized redacted fields.</p>}
         <form onSubmit={ingest}>
           <label>Candidate name<input autoFocus required maxLength={120} value={name} onChange={event => setName(event.target.value)} /></label>
           <label>German language level<select value={language} onChange={event => setLanguage(event.target.value)}>{['None', 'A1', 'A2', 'B1', 'B2', 'C1', 'C2'].map(level => <option key={level}>{level}</option>)}</select></label>

@@ -10,6 +10,8 @@ scripts:
         const body = pm.response.json();
         pm.expect(body.status).to.eql("ok");
         pm.expect(body.mode).to.eql("demo");
-        pm.expect(body.model).to.eql("gpt-4o");
-        pm.expect(body.model_readiness).to.eql("demo");
+        pm.expect(body.model).to.be.oneOf(["gpt-4o", "qwen3.5:4b"]);
+          pm.expect(body.model_readiness).to.eql("demo");
+          pm.expect(body.privacy_policy).to.be.oneOf(["local_only", "cloud_authorized", "hybrid"]);
+          pm.expect(body.local_inference).to.have.property("status");
       });

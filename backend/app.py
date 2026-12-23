@@ -26,6 +26,10 @@ from .schemas import (
     ProposalDecision,
     ProposalDecisionView,
     HealthView,
+    PolicyEditRequest,
+    PolicyRollbackRequest,
+    SpendingCeilingRequest,
+    DryRunRequest,
 )
 from .research_workflow import process_research_candidate, draft_research_candidate, get_run, research_detail, eligible_now
 from .agents import mode, process_candidate, draft_candidate, log
@@ -40,9 +44,15 @@ from .case_memory import (
     correct_candidate_fact,
     seed_intake_memory,
 )
-from .migrations import upgrade_case_inbox, upgrade_candidate_memory, upgrade_department_coordination, upgrade_candidate_intelligence, upgrade_model_gateway
+from .migrations import (
+    upgrade_case_inbox, upgrade_candidate_memory, upgrade_department_coordination,
+    upgrade_candidate_intelligence, upgrade_model_gateway, upgrade_routing_spending,
+)
 from .model_gateway import MODEL, readiness
+from .local_inference import OllamaAdapter, local_status
+from .privacy import data_policy, PrivacyBlock
 from . import coordination, intelligence
+from . import routing
 from .scraper import query_anabin_on_demand
 from .document_builder import compile_premium_watermarked_pdf, compile_editable_word_doc
 
@@ -54,6 +64,7 @@ async def lifespan(app):
     upgrade_department_coordination(engine)
     upgrade_candidate_intelligence(engine)
     upgrade_model_gateway(engine)
+    upgrade_routing_spending(engine)
     with SessionLocal() as db:
         interrupted = list(db.scalars(select(Candidate).where(Candidate.current_status.in_(['queued', 'triage', 'matching', 'approved', 'drafting', 'researching', 'verifying']))))
         for candidate in interrupted:
@@ -83,7 +94,68 @@ def require_candidate(db, cid):
 @app.get('/health', response_model=HealthView)
 def health():
     current_mode = mode()
-    return {'status': 'ok', 'mode': current_mode, 'model': MODEL, 'model_readiness': readiness(current_mode)}
+    try:
+        policy = data_policy()
+    except PrivacyBlock:
+        policy = 'cloud_authorized'
+        policy_readiness = 'configuration_error'
+    else:
+        policy_readiness = None
+    local = local_status()
+    if policy == 'local_only' and current_mode == 'live':
+        policy_readiness = 'blocked'
+    elif policy == 'hybrid' and current_mode == 'live':
+        policy_readiness = readiness(current_mode)
+    return {
+        'status': 'ok',
+        'mode': current_mode,
+        'model': MODEL if policy in ('cloud_authorized', 'hybrid') else local['model'],
+        'model_readiness': policy_readiness or readiness(current_mode),
+        'privacy_policy': policy,
+        'local_inference': local,
+    }
+
+
+@app.get('/model-settings')
+def model_settings(db: Session = Depends(get_db)):
+    return routing.policy_view(db)
+
+
+@app.post('/model-settings/policies/{policy_id}/edit')
+def edit_model_policy(policy_id: int, request: PolicyEditRequest, db: Session = Depends(get_db)):
+    try:
+        policy = routing.switch_policy(
+            db, policy_id, request.enabled, request.reason,
+            model=request.model, provider=request.provider, protocol=request.protocol,
+            capabilities=request.capabilities, data_permissions=request.data_permissions,
+            estimated_price=request.estimated_price,
+        )
+    except routing.RoutingError as exc:
+        raise HTTPException(409, detail={'code': exc.code, 'message': str(exc)})
+    return routing.policy_view(db)
+
+
+@app.post('/model-settings/policies/{policy_id}/rollback')
+def rollback_model_policy(policy_id: int, request: PolicyRollbackRequest, db: Session = Depends(get_db)):
+    try:
+        routing.rollback_policy(db, policy_id, request.history_id)
+    except routing.RoutingError as exc:
+        raise HTTPException(409, detail={'code': exc.code, 'message': str(exc)})
+    return routing.policy_view(db)
+
+
+@app.post('/model-settings/spending')
+def set_spending_ceiling(request: SpendingCeilingRequest):
+    if request.daily_usd is not None and request.daily_usd < 0:
+        raise HTTPException(422, 'daily_usd must be non-negative')
+    if request.monthly_usd is not None and request.monthly_usd < 0:
+        raise HTTPException(422, 'monthly_usd must be non-negative')
+    return routing.update_ceiling(request.daily_usd, request.monthly_usd, request.hard)
+
+
+@app.post('/model-settings/dry-run')
+def model_settings_dry_run(request: DryRunRequest, db: Session = Depends(get_db)):
+    return routing.dry_run(db, request.operation, request.department)
 
 @app.get('/dashboard')
 def dashboard(db: Session = Depends(get_db)):
@@ -232,6 +304,52 @@ def get_intelligence(cid: int, assessment_id: int | None = None, db: Session = D
     if assessment_id is not None and run is None:
         raise HTTPException(404, 'Assessment not found for this case')
     return intelligence.intelligence_detail(db, candidate, run)
+
+
+@app.post('/candidates/{cid}/intelligence/local-extract', status_code=202)
+def local_extract_intelligence(cid: int, assessment_id: int | None = None, db: Session = Depends(get_db)):
+    candidate = require_candidate(db, cid)
+    run = get_run(db, cid, assessment_id)
+    if assessment_id is not None and run is None:
+        raise HTTPException(404, 'Assessment not found for this case')
+    if run is None:
+        raise HTTPException(409, 'An active assessment is required for local extraction')
+    try:
+        policy = data_policy()
+    except PrivacyBlock as exc:
+        raise HTTPException(503, str(exc)) from exc
+    if policy == 'cloud_authorized':
+        raise HTTPException(409, 'Local extraction is disabled by cloud-authorized policy')
+    try:
+        result = OllamaAdapter().extract(candidate.raw_cv_text)
+    except Exception as exc:
+        code = getattr(exc, 'code', 'provider_error')
+        raise HTTPException(503, detail={'code': code, 'message': str(exc), 'recovery': 'Review Ollama setup and retry; no data was sent outside the loopback adapter.'}) from exc
+    proposal_ids = []
+    tools = intelligence.IntakeTools(run.id)
+    for fact in result.facts:
+        proposal = tools.propose_fact(
+            category=fact.category,
+            label=fact.label,
+            value=fact.value,
+            document_ref='cv',
+            source_quote=fact.source_quote,
+            supersedes_fact_id=None,
+        )
+        proposal_ids.append(proposal['proposal_id'])
+    db.commit()
+    return {
+        'assessment_id': run.id,
+        'proposal_ids': proposal_ids,
+        'facts': [fact.model_dump() for fact in result.facts],
+        'coverage': {
+            'chunks': result.chunks,
+            'processed_chunks': result.processed_chunks,
+            'incomplete': result.incomplete,
+        },
+        'limitations': result.limitations,
+        'human_review_required': True,
+    }
 
 
 @app.post('/candidates/{cid}/fact-proposals/{proposal_id}/decision', response_model=ProposalDecisionView)

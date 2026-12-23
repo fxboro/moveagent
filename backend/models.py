@@ -323,3 +323,92 @@ class IntakeRoute(Base):
     invalidated_reason = Column(Text)
     reused_from_assessment_id = Column(Integer, ForeignKey('research_runs.id'))
     created_at = Column(String, default=now, nullable=False)
+
+
+class ModelRoutingPolicy(Base):
+    __tablename__ = 'model_routing_policies'
+    __table_args__ = (
+        UniqueConstraint('operation', 'department', 'version'),
+        CheckConstraint("enabled IN (0,1)", name='routing_policy_enabled'),
+        CheckConstraint("active IN (0,1)", name='routing_policy_active'),
+    )
+    id = Column(Integer, primary_key=True)
+    key = Column(String, nullable=False)
+    version = Column(String, nullable=False)
+    operation = Column(String, nullable=False)
+    department = Column(String)
+    provider = Column(String, nullable=False)
+    model = Column(String, nullable=False)
+    protocol = Column(String, nullable=False)
+    capabilities = Column(Text, nullable=False, default='[]')
+    data_permissions = Column(Text, nullable=False, default='{}')
+    estimated_price = Column(Text, nullable=False, default='{}')
+    preference = Column(Integer, nullable=False, default=100)
+    enabled = Column(Boolean, nullable=False, default=False)
+    active = Column(Boolean, nullable=False, default=False)
+    reason = Column(Text, nullable=False)
+    created_at = Column(String, default=now, nullable=False)
+
+
+class ModelPolicyHistory(Base):
+    __tablename__ = 'model_policy_history'
+    id = Column(Integer, primary_key=True)
+    policy_id = Column(Integer, ForeignKey('model_routing_policies.id'), nullable=False, index=True)
+    version = Column(String, nullable=False)
+    snapshot = Column(Text, nullable=False)
+    action = Column(String, nullable=False)
+    created_at = Column(String, default=now, nullable=False)
+
+
+class SpendingCeiling(Base):
+    __tablename__ = 'spending_ceilings'
+    id = Column(Integer, primary_key=True)
+    daily_micro_usd = Column(Integer)
+    monthly_micro_usd = Column(Integer)
+    hard = Column(Boolean, nullable=False, default=False)
+    updated_at = Column(String, default=now, nullable=False)
+
+
+class ModelSpendingLedger(Base):
+    __tablename__ = 'model_spending_ledger'
+    __table_args__ = (
+        UniqueConstraint('attempt_key'),
+        CheckConstraint("status IN ('reserved','reconciled','blocked','unresolved')",
+                        name='spending_status'),
+    )
+    id = Column(Integer, primary_key=True)
+    attempt_key = Column(String, nullable=False)
+    operation = Column(String, nullable=False)
+    department = Column(String)
+    candidate_id = Column(Integer)
+    assessment_id = Column(Integer)
+    provider = Column(String, nullable=False)
+    model = Column(String, nullable=False)
+    estimated_micro_usd = Column(Integer, nullable=False, default=0)
+    actual_micro_usd = Column(Integer, nullable=False, default=0)
+    input_tokens = Column(Integer, nullable=False, default=0)
+    cached_input_tokens = Column(Integer, nullable=False, default=0)
+    output_tokens = Column(Integer, nullable=False, default=0)
+    status = Column(String, nullable=False, default='reserved')
+    unresolved_reason = Column(Text)
+    reserved_at = Column(String, default=now, nullable=False)
+    resolved_at = Column(String)
+
+
+class ModelUsage(Base):
+    __tablename__ = 'model_usage'
+    __table_args__ = (UniqueConstraint('attempt_key'),)
+    id = Column(Integer, primary_key=True)
+    attempt_key = Column(String, nullable=False)
+    provider = Column(String, nullable=False)
+    model = Column(String, nullable=False)
+    operation = Column(String, nullable=False)
+    department = Column(String)
+    status = Column(String, nullable=False)
+    error_code = Column(String)
+    input_tokens = Column(Integer, nullable=False, default=0)
+    cached_input_tokens = Column(Integer, nullable=False, default=0)
+    output_tokens = Column(Integer, nullable=False, default=0)
+    total_tokens = Column(Integer, nullable=False, default=0)
+    latency_ms = Column(Integer, nullable=False, default=0)
+    created_at = Column(String, default=now, nullable=False)

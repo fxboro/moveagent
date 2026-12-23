@@ -5,6 +5,125 @@ CANDIDATE_MEMORY_MIGRATION = '20261215_candidate_memory_versioned_assessments'
 DEPARTMENT_COORDINATION_MIGRATION = '20261216_department_coordination'
 CANDIDATE_INTELLIGENCE_MIGRATION = '20261216_candidate_intelligence'
 MODEL_GATEWAY_MIGRATION = '20261217_model_gateway'
+ROUTING_SPENDING_MIGRATION = '20261223_routing_spending'
+
+
+def upgrade_routing_spending(engine: Engine):
+    from .models import (
+        ModelRoutingPolicy, ModelPolicyHistory, SpendingCeiling,
+        ModelSpendingLedger, ModelUsage,
+    )
+    import json
+    import os
+    with engine.begin() as connection:
+        connection.execute(text(
+            'CREATE TABLE IF NOT EXISTS schema_migrations '
+            '(id TEXT PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)'
+        ))
+        for model in (ModelRoutingPolicy, ModelPolicyHistory, SpendingCeiling,
+                      ModelSpendingLedger, ModelUsage):
+            model.__table__.create(connection, checkfirst=True)
+        connection.execute(text(
+            'INSERT OR IGNORE INTO spending_ceilings (id, daily_micro_usd, monthly_micro_usd, hard, updated_at) '
+            'VALUES (1, NULL, NULL, 0, CURRENT_TIMESTAMP)'
+        ))
+        compatible_model = os.getenv('OPENAI_MODEL', 'gpt-4o')
+        compatible = (
+            ('compatibility-intake', 'intake', 'candidate_intelligence', compatible_model, True),
+            ('compatibility-chief-plan', 'chief_plan', 'candidate_intelligence', compatible_model, True),
+            ('compatibility-chief-plan-global', 'chief_plan', None, compatible_model, True),
+            ('compatibility-research', 'research', 'university_placement', compatible_model, True),
+            ('compatibility-verify', 'verify', 'quality_assurance', compatible_model, True),
+            ('compatibility-draft', 'draft', None, compatible_model, True),
+            ('compatibility-legacy', 'legacy', None, compatible_model, True),
+        )
+        for key, operation, department, model_name, enabled in compatible:
+            exists = connection.execute(text(
+                'SELECT count(*) FROM model_routing_policies '
+                'WHERE operation=:operation AND ((department=:department) OR (department IS NULL AND :department IS NULL))'
+            ), {'operation': operation, 'department': department}).scalar_one()
+            if not exists:
+                connection.execute(text(
+                    'INSERT INTO model_routing_policies '
+                    '(key, version, operation, department, provider, model, protocol, capabilities, '
+                    'data_permissions, estimated_price, preference, enabled, active, reason, created_at) '
+                    'VALUES (:key, :version, :operation, :department, :provider, :model, :protocol, '
+                    ':capabilities, :data_permissions, :estimated_price, :preference, :enabled, :active, :reason, CURRENT_TIMESTAMP)'
+                ), {
+                    'key': key,
+                    'version': 'compatibility-v1',
+                    'operation': operation,
+                    'department': department,
+                    'provider': 'openai',
+                    'model': model_name,
+                    'protocol': 'openai-chat-completions',
+                    'capabilities': json.dumps(['tool_calls', 'structured_output']),
+                    'data_permissions': json.dumps({
+                        'cloud_authorized': True,
+                        'hybrid': True,
+                        'local_only': False,
+                    }),
+                    'estimated_price': json.dumps({}),
+                    'preference': 100,
+                    'enabled': 1 if enabled else 0,
+                    'active': 1 if enabled else 0,
+                    'reason': 'Retained existing tested OpenAI-compatible route until an explicit director switch.',
+                })
+        connection.execute(text(
+            "UPDATE model_routing_policies "
+            "SET capabilities='[\"tool_calls\",\"structured_output\",\"separate_qa_context\"]' "
+            "WHERE operation='verify'"
+        ))
+        for operation in ('local_extraction', 'economical_routine', 'standard_research',
+                          'standard_planning', 'complex_review', 'visual_analysis'):
+            exists = connection.execute(text(
+                'SELECT count(*) FROM model_routing_policies WHERE operation=:operation'
+            ), {'operation': operation}).scalar_one()
+            if not exists:
+                connection.execute(text(
+                    'INSERT INTO model_routing_policies '
+                    '(key, version, operation, department, provider, model, protocol, capabilities, '
+                    'data_permissions, estimated_price, preference, enabled, active, reason, created_at) '
+                    'VALUES (:key, :version, :operation, :department, :provider, :model, :protocol, '
+                    ':capabilities, :data_permissions, :estimated_price, :preference, :enabled, :active, :reason, CURRENT_TIMESTAMP)'
+                ), {
+                    'key': f'unassigned-{operation}',
+                    'version': 'policy-v1',
+                    'operation': operation,
+                    'department': None,
+                    'provider': 'none',
+                    'model': 'unassigned',
+                    'protocol': 'none',
+                    'capabilities': json.dumps([]),
+                    'data_permissions': json.dumps({'cloud_authorized': False, 'hybrid': False, 'local_only': True}),
+                    'estimated_price': json.dumps({}),
+                    'preference': 100,
+                    'enabled': 0,
+                    'active': 0,
+                    'reason': 'Planned route is unassigned and has no handler. It will not dispatch or spend.',
+                })
+        connection.execute(text(
+            'INSERT OR IGNORE INTO schema_migrations (id) VALUES (:id)'
+        ), {'id': ROUTING_SPENDING_MIGRATION})
+
+
+def downgrade_routing_spending(engine: Engine):
+    from .models import (
+        ModelUsage, ModelSpendingLedger, SpendingCeiling,
+        ModelPolicyHistory, ModelRoutingPolicy,
+    )
+    with engine.begin() as connection:
+        active = connection.execute(text(
+            "SELECT count(*) FROM department_assignments WHERE state='running'"
+        )).scalar_one()
+        if active:
+            raise RuntimeError('Stop the local worker before rolling back routing and spending.')
+        for model in (ModelUsage, ModelSpendingLedger, SpendingCeiling,
+                      ModelPolicyHistory, ModelRoutingPolicy):
+            model.__table__.drop(connection, checkfirst=True)
+        connection.execute(text(
+            'DELETE FROM schema_migrations WHERE id=:id'
+        ), {'id': ROUTING_SPENDING_MIGRATION})
 
 
 def upgrade_model_gateway(engine: Engine):

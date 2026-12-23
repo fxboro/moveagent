@@ -303,7 +303,7 @@ def execute_claim(assignment_id, token):
             assignment.blocker, assignment.next_action = message, 'Request reassessment.' if stale else 'Retry from persisted checkpoints within unchanged run limits.'
             if not stale:
                 candidate, run = db.get(Candidate, assignment.candidate_id), db.get(ResearchRun, assignment.assessment_id)
-                reason = run.error or (str(exc) if isinstance(exc, RuntimeError) else f'{type(exc).__name__}: {message}')
+                reason = run.error or str(exc)
                 candidate.current_status, candidate.error = 'failed', reason
                 run.status, run.error = 'failed', reason
                 assignment.blocker = reason

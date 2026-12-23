@@ -7,9 +7,11 @@ from .database import SessionLocal
 from .models import Candidate, ResearchRun, AgentCheckpoint, ModelRoutePin, ToolExecution
 from .model_gateway import (
     GatewayError, ModelContext, ModelRequest, ModelRoute, ModelTool, ToolChoice,
-    check_route, compatibility_route, open_adapter,
+    check_route, compatibility_route, open_adapter, endpoint_fingerprint,
 )
+from .privacy import authorize_model_call, authorize_tool
 from .research_tools import TOOL_SCHEMAS, DESCRIPTIONS
+from . import routing
 
 MAX_STEPS = 36
 MAX_TOKENS = 100000
@@ -80,6 +82,7 @@ def run_loop(run_id, stage, instruction, payload, schema, tools, allowed, client
         messages = json.loads(checkpoint.messages)
         tool_permissions = json.dumps(sorted(set(allowed)))
         pin = db.get(ModelRoutePin, checkpoint.id)
+        policy_id = None
         if pin is None:
             # Prior code did not persist its provider endpoint; require operator confirmation.
             if is_existing and (os.getenv('MODEL_BIND_LEGACY_DEFAULT') != '1'
@@ -93,7 +96,20 @@ def run_loop(run_id, stage, instruction, payload, schema, tools, allowed, client
                 }
                 if not previous_tools <= set(allowed) | {'finish_stage'}:
                     raise GatewayError('permissions_changed', 'Previous checkpoint tools exceed current permissions; review this run before retrying.')
-            route = compatibility_route(client)
+            resolved = routing.resolve_route(
+                db, context.operation, department,
+                allow_injected_test=client is not None,
+            )
+            if resolved['provider'] is None:
+                route = compatibility_route(client)
+                policy_id = None
+            else:
+                route = ModelRoute(
+                    resolved['provider'], resolved['model'], resolved['protocol'],
+                    resolved['policy_version'],
+                    endpoint_fingerprint(client) if resolved['provider'] == 'openai' else '',
+                )
+                policy_id = resolved['policy_id']
             pin = ModelRoutePin(checkpoint_id=checkpoint.id, provider=route.provider, model=route.model,
                                 protocol=route.protocol, policy_version=route.policy_version,
                                 endpoint_fingerprint=route.endpoint_fingerprint, operation=context.operation,
@@ -104,6 +120,11 @@ def run_loop(run_id, stage, instruction, payload, schema, tools, allowed, client
             db.add(pin)
         else:
             route = ModelRoute(pin.provider, pin.model, pin.protocol, pin.policy_version, pin.endpoint_fingerprint)
+            policy_id = db.scalar(select(routing.ModelRoutingPolicy.id).where(
+                routing.ModelRoutingPolicy.operation == context.operation,
+                routing.ModelRoutingPolicy.provider == pin.provider,
+                routing.ModelRoutingPolicy.model == pin.model,
+            ).limit(1))
             if (pin.operation, pin.department, pin.candidate_id, pin.assessment_id, pin.profile_version,
                 pin.assignment_id, pin.mode) != (context.operation, context.department, context.candidate_id,
                 context.assessment_id, context.profile_version, context.assignment_id, context.mode):
@@ -124,6 +145,8 @@ def run_loop(run_id, stage, instruction, payload, schema, tools, allowed, client
     with open_adapter(client, timeout=45) as adapter:
         while True:
             check_route(route, client)
+            if context.mode == 'live':
+                messages = authorize_model_call(context.operation, messages)
             # Recover a tool call persisted immediately before a process interruption.
             pending = messages[-1].get('tool_calls') if messages[-1]['role'] == 'assistant' else None
             if not pending:
@@ -141,11 +164,59 @@ def run_loop(run_id, stage, instruction, payload, schema, tools, allowed, client
                     run.steps += 1
                     run.tokens += reserved
                     db.commit()
+                    attempt_key = f'checkpoint:{checkpoint_id}:step:{run.steps}'
+                    policy_id_for_reserve = policy_id
+                    if policy_id_for_reserve is not None:
+                        with routing.spending_session() as spending_db:
+                            policy = spending_db.get(routing.ModelRoutingPolicy, policy_id_for_reserve)
+                            estimated = routing.estimate_micro_usd(policy, prompt_bound, completion_limit)
+                    else:
+                        estimated = 0
+                    try:
+                        with routing.spending_session() as spending_db:
+                            routing.reserve_attempt(
+                                spending_db, attempt_key,
+                                {
+                                    'operation': context.operation,
+                                    'department': department,
+                                    'candidate_id': candidate.id,
+                                    'assessment_id': run_id,
+                                },
+                                route.provider, route.model, estimated, policy_id_for_reserve,
+                            )
+                    except routing.RoutingError as exc:
+                        raise GatewayError(exc.code, str(exc)) from exc
                 started = time.monotonic()
                 try:
                     response = adapter.complete(ModelRequest(
                         context=context, route=route, messages=messages, tools=gateway_tools,
                         tool_choice=ToolChoice('required'), max_completion_tokens=completion_limit))
+                    latency_ms = int((time.monotonic() - started) * 1000)
+                    usage = {
+                        'input_tokens': response.input_tokens or 0,
+                        'cached_input_tokens': response.cached_input_tokens or 0,
+                        'output_tokens': response.output_tokens or 0,
+                        'total_tokens': response.total_tokens or 0,
+                    }
+                    with routing.spending_session() as spending_db:
+                        routing.reconcile_attempt(
+                            spending_db, attempt_key, policy_id_for_reserve, usage,
+                            status='success', operation=context.operation,
+                            department=department, provider=route.provider,
+                            model=route.model, latency_ms=latency_ms,
+                        )
+                except Exception as exc:
+                    latency_ms = int((time.monotonic() - started) * 1000)
+                    code = getattr(exc, 'code', 'provider_error')
+                    with routing.spending_session() as spending_db:
+                        routing.reconcile_attempt(
+                            spending_db, attempt_key, policy_id_for_reserve, {},
+                            status='error', error_code=code,
+                            operation=context.operation, department=department,
+                            provider=route.provider, model=route.model,
+                            latency_ms=latency_ms,
+                        )
+                    raise
                 finally:
                     charge_time(run_id, started)
                 with SessionLocal() as db:
@@ -192,6 +263,7 @@ def run_loop(run_id, stage, instruction, payload, schema, tools, allowed, client
                 try:
                     if name not in allowed:
                         raise ValueError('Tool unavailable to this specialist')
+                    authorize_tool(stage, name)
                     output = tools.execute(name, json.loads(raw))
                     # Trim source text rather than producing invalid truncated JSON.
                     if isinstance(output, dict) and 'text' in output:

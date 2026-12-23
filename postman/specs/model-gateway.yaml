@@ -1,11 +1,110 @@
 openapi: 3.0.3
 info:
-  title: MoveAgent model gateway health
+  title: MoveAgent model gateway and local inference
   version: 1.0.0
   description: Local liveness and configuration readiness only; no provider probes or secrets.
 servers:
   - url: http://127.0.0.1:8013
 paths:
+  /model-settings:
+    get:
+      operationId: modelRoutingSettings
+      summary: Inspect provider readiness, task policies, ceilings and operational usage
+      responses:
+        '200':
+          description: Provider and routing configuration with operational telemetry only.
+  /model-settings/dry-run:
+    post:
+      operationId: previewModelRoute
+      summary: Preview a synthetic route and field names without values
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [operation]
+              properties:
+                operation:
+                  type: string
+                department:
+                  type: string
+                  nullable: true
+      responses:
+        '200':
+          description: Route resolution and field-name-only synthetic preview.
+  /model-settings/policies/{policy_id}/edit:
+    post:
+      operationId: editModelRoutingPolicy
+      parameters:
+        - name: policy_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled, reason]
+              properties:
+                enabled:
+                  type: boolean
+                reason:
+                  type: string
+                model:
+                  type: string
+                  nullable: true
+      responses:
+        '200':
+          description: Updated settings and version history.
+        '409':
+          description: A planned or unknown policy cannot be enabled.
+  /model-settings/policies/{policy_id}/rollback:
+    post:
+      operationId: rollbackModelRoutingPolicy
+      parameters:
+        - name: policy_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [history_id]
+              properties:
+                history_id:
+                  type: integer
+      responses:
+        '200':
+          description: Rolled-back snapshot and new version history.
+  /model-settings/spending:
+    post:
+      operationId: updateSpendingCeiling
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                daily_usd:
+                  type: number
+                  nullable: true
+                monthly_usd:
+                  type: number
+                  nullable: true
+                hard:
+                  type: boolean
+      responses:
+        '200':
+          description: Spending ceiling configuration.
   /health:
     get:
       operationId: modelGatewayHealth
@@ -31,3 +130,64 @@ paths:
                   model_readiness:
                     type: string
                     enum: [demo, ready, missing_credentials, blocked, configuration_error]
+                  privacy_policy:
+                    type: string
+                    enum: [local_only, cloud_authorized, hybrid]
+                  local_inference:
+                    type: object
+                    required: [status, model, setup]
+                    properties:
+                      status:
+                        type: string
+                        enum: [available, missing_model, unavailable, configuration_error]
+                      model:
+                        type: string
+                      setup:
+                        type: string
+  /candidates/{cid}/intelligence/local-extract:
+    post:
+      operationId: extractCandidateIntelligenceLocally
+      summary: Propose qualification, experience and language facts using Ollama
+      parameters:
+        - name: cid
+          in: path
+          required: true
+          schema:
+            type: integer
+        - name: assessment_id
+          in: query
+          required: false
+          schema:
+            type: integer
+      responses:
+        '202':
+          description: Exact local proposals were created; human review is required.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [assessment_id, proposal_ids, facts, coverage, limitations, human_review_required]
+                properties:
+                  assessment_id:
+                    type: integer
+                  proposal_ids:
+                    type: array
+                    items:
+                      type: integer
+                  facts:
+                    type: array
+                    items:
+                      type: object
+                  coverage:
+                    type: object
+                  limitations:
+                    type: array
+                    items:
+                      type: string
+                  human_review_required:
+                    type: boolean
+                    enum: [true]
+        '409':
+          description: Local extraction is disabled or no active assessment exists.
+        '503':
+          description: Ollama is unavailable or malformed local output was rejected.

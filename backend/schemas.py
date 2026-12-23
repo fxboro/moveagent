@@ -9,12 +9,36 @@ class HealthView(StrictModel):
     mode: Literal['demo', 'live']
     model: str
     model_readiness: Literal['demo', 'ready', 'missing_credentials', 'blocked', 'configuration_error']
+    privacy_policy: Literal['local_only', 'cloud_authorized', 'hybrid'] = 'cloud_authorized'
+    local_inference: dict = Field(default_factory=dict)
 
 class DispatchRequest(StrictModel):
     action: Literal['pause', 'resume']
 
 class AssignmentActionRequest(StrictModel):
     action: Literal['retry', 'resume', 'cancel']
+
+class PolicyEditRequest(StrictModel):
+    enabled: bool
+    reason: str = Field(min_length=3)
+    model: str | None = None
+    provider: str | None = None
+    protocol: str | None = None
+    capabilities: list[str] | None = None
+    data_permissions: dict[str, bool] | None = None
+    estimated_price: dict[str, float] | None = None
+
+class PolicyRollbackRequest(StrictModel):
+    history_id: int
+
+class SpendingCeilingRequest(StrictModel):
+    daily_usd: float | None = None
+    monthly_usd: float | None = None
+    hard: bool = False
+
+class DryRunRequest(StrictModel):
+    operation: str
+    department: str | None = None
 
 AssignmentState = Literal[
     'queued', 'running', 'waiting_for_information', 'waiting_for_review',
@@ -296,6 +320,24 @@ class ProposedFactArgs(StrictModel):
     document_ref: str = Field(max_length=80)
     source_quote: str = Field(min_length=3, max_length=2000)
     supersedes_fact_id: int | None = None
+
+
+class LocalExtractedFact(StrictModel):
+    category: Literal['education', 'subject_credits', 'experience', 'languages']
+    label: str = Field(min_length=2, max_length=160)
+    value: str = Field(min_length=1, max_length=2000)
+    source_quote: str = Field(min_length=3, max_length=2000)
+    source_start: int = Field(ge=0)
+    source_end: int = Field(ge=0)
+    confidence: Literal['high', 'medium', 'low']
+
+
+class LocalExtractionResult(StrictModel):
+    facts: list[LocalExtractedFact] = Field(max_length=20)
+    chunks: int = Field(ge=1)
+    processed_chunks: int = Field(ge=0)
+    incomplete: bool
+    limitations: list[str] = Field(max_length=20)
 
 
 class IntakeInterest(CaseDocumentArgs):

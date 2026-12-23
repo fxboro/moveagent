@@ -6,6 +6,7 @@ from sqlalchemy import event, text
 from .database import SessionLocal
 
 CURRENT_ASSIGNMENT = ContextVar('moveagent_assignment', default=None)
+CURRENT_SPENDING_METADATA = ContextVar('moveagent_spending_metadata', default=False)
 LEASE_SECONDS = 120
 
 
@@ -28,6 +29,8 @@ def assignment_scope(assignment_id, token):
 
 @event.listens_for(SessionLocal, 'after_begin')
 def fence_assignment(session, transaction, connection):
+    if CURRENT_SPENDING_METADATA.get():
+        return
     scope = CURRENT_ASSIGNMENT.get()
     if scope is None:
         return

@@ -6,8 +6,9 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from openai import APIError, DefaultHttpxClient, OpenAI
+from .privacy import data_policy, PrivacyBlock
 
-MODEL = 'gpt-4o'
+MODEL = os.getenv('OPENAI_MODEL', 'gpt-4o')
 PROVIDER = 'openai'
 PROTOCOL = 'openai-chat-completions'
 POLICY_VERSION = 'compatibility-v1'
@@ -77,6 +78,9 @@ class ModelResponse:
     message: dict[str, Any]
     call: ModelToolCall
     total_tokens: int | None
+    input_tokens: int | None = None
+    cached_input_tokens: int | None = None
+    output_tokens: int | None = None
 
 
 def adapter_mode() -> str:
@@ -109,6 +113,12 @@ def compatibility_route(client: Any = None) -> ModelRoute:
 
 def check_route(route: ModelRoute, client: Any = None) -> None:
     adapter_mode()
+    try:
+        policy = data_policy()
+    except PrivacyBlock as exc:
+        raise GatewayError('configuration', str(exc)) from exc
+    if policy == 'local_only':
+        raise GatewayError('privacy_blocked', 'Local-only policy does not permit an OpenAI model call.')
     if cloud_access() != 'allowed':
         raise GatewayError('privacy_blocked', 'Cloud model access is blocked by MODEL_GATEWAY_CLOUD_ACCESS; review the setting before retrying.')
     if route != compatibility_route(client):
@@ -189,11 +199,26 @@ class OpenAIAdapter:
             total = response.usage.total_tokens if response.usage else None
             if total is not None and (not isinstance(total, int) or total < 0):
                 raise ValueError('invalid usage')
+            input_tokens = getattr(response.usage, 'prompt_tokens', None) if response.usage else None
+            cached_input_tokens = None
+            details = getattr(response.usage, 'prompt_tokens_details', None) if response.usage else None
+            if details is not None:
+                cached_input_tokens = getattr(details, 'cached_tokens', None)
+            output_tokens = getattr(response.usage, 'completion_tokens', None) if response.usage else None
+            if input_tokens is not None and (not isinstance(input_tokens, int) or input_tokens < 0):
+                raise ValueError('invalid usage')
+            if cached_input_tokens is not None and (not isinstance(cached_input_tokens, int) or cached_input_tokens < 0):
+                raise ValueError('invalid usage')
+            if output_tokens is not None and (not isinstance(output_tokens, int) or output_tokens < 0):
+                raise ValueError('invalid usage')
             call = ModelToolCall(calls[0]['id'], calls[0]['function']['name'],
                                  calls[0]['function']['arguments'])
         except (AttributeError, IndexError, KeyError, TypeError, ValueError) as exc:
             raise GatewayError('malformed_response', 'Model provider returned an invalid single tool-call response.') from exc
-        return ModelResponse(message=message, call=call, total_tokens=total)
+        return ModelResponse(message=message, call=call, total_tokens=total,
+                             input_tokens=input_tokens,
+                             cached_input_tokens=cached_input_tokens,
+                             output_tokens=output_tokens)
 
 
 class CompatibilityAdapter(OpenAIAdapter):
