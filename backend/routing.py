@@ -102,6 +102,10 @@ def provider_readiness(provider: str, model: str, protocol: str) -> dict[str, An
 
 
 def required_capabilities(operation: str) -> list[str]:
+    from .model_gateway import GATEWAY_OPERATIONS
+    declared = GATEWAY_OPERATIONS.get(operation)
+    if declared is not None:
+        return list(declared.required_capabilities)
     return {
         'intake': ['tool_calls', 'structured_output'],
         'chief_plan': ['tool_calls', 'structured_output'],
@@ -119,7 +123,8 @@ def required_capabilities(operation: str) -> list[str]:
 
 
 def resolve_route(db, operation: str, department: str | None, estimated_micro_usd: int = 0,
-                  allow_injected_test: bool = False) -> dict[str, Any]:
+                  allow_injected_test: bool = False,
+                  estimated_tokens: tuple[int, int] | None = None) -> dict[str, Any]:
     policy_permissions = data_policy()
     policies = list(db.scalars(
         select(ModelRoutingPolicy).where(
@@ -156,7 +161,11 @@ def resolve_route(db, operation: str, department: str | None, estimated_micro_us
             if not known:
                 reasons.append(f'{policy.key}: blocked by hard ceiling because pricing is unknown')
                 continue
-            if estimated_micro_usd and _ceiling_exhausted(db, ceiling, estimated_micro_usd):
+            route_estimate = (
+                estimate_micro_usd(policy, *estimated_tokens)
+                if estimated_tokens is not None else estimated_micro_usd
+            )
+            if route_estimate and _ceiling_exhausted(db, ceiling, route_estimate):
                 reasons.append(f'{policy.key}: remaining budget is exhausted')
                 continue
         return {

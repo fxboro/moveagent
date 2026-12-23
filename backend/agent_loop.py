@@ -37,6 +37,16 @@ Keep output concise. At most ten distinct options across the recommended tracks.
 def run_loop(run_id, stage, instruction, payload, schema, tools, allowed, client=None):
     from .intelligence import TOOL_SCHEMAS as INTAKE_SCHEMAS, DESCRIPTIONS as INTAKE_DESCRIPTIONS
     from .assignment_scope import CURRENT_ASSIGNMENT
+    payload = dict(payload)
+    gateway_operation = payload.pop('_gateway_operation', None)
+    max_steps, max_seconds, max_tokens = MAX_STEPS, MAX_SECONDS, MAX_TOKENS
+    definitions = [{'type': 'function', 'function': {'name': name,
+        'description': (INTAKE_DESCRIPTIONS if name in INTAKE_SCHEMAS else DESCRIPTIONS)[name],
+        'parameters': (INTAKE_SCHEMAS if name in INTAKE_SCHEMAS else TOOL_SCHEMAS)[name].model_json_schema()}} for name in allowed]
+    definitions.append({'type': 'function', 'function': {'name': 'finish_stage',
+        'description': 'Return the stage result with candid limitations. This never approves the result.',
+        'parameters': schema.model_json_schema()}})
+    gateway_tools = [ModelTool(**definition['function']) for definition in definitions]
     scope = CURRENT_ASSIGNMENT.get()
     department = None
     assignment_id = None
@@ -48,13 +58,25 @@ def run_loop(run_id, stage, instruction, payload, schema, tools, allowed, client
             if assignment is None:
                 raise RuntimeError('Assignment not found')
             role = REGISTRY[assignment.department_id]
-            stages = {'research': ('plan', 'research'), 'intake': ('intake', 'plan'), 'verify': ('verify',)}[role['handler']]
+            stages = {
+                'research': ('plan', 'research', 'university_programmes'),
+                'intake': ('intake', 'plan'), 'verify': ('verify',),
+            }[role['handler']]
             if run_id != assignment.assessment_id or stage not in stages or not set(allowed) <= set(role['allowed_tools']):
                 raise RuntimeError('Stage or tool permissions exceed the assignment contract')
             if assignment.department_id == 'candidate_intelligence' and stage == 'plan' and allowed:
                 raise RuntimeError('Chief planning cannot use Candidate Intelligence tools')
             department = assignment.department_id
             assignment_id = assignment.id
+    department_id = department if isinstance(department, str) else None
+    if gateway_operation is not None:
+        from .model_gateway import validate_operation_contract
+        operation_contract = validate_operation_contract(
+            gateway_operation, payload, schema, allowed, department_id,
+        )
+        max_steps = min(max_steps, operation_contract.max_steps)
+        max_seconds = min(max_seconds, operation_contract.max_seconds)
+        max_tokens = min(max_tokens, operation_contract.max_tokens)
     with SessionLocal() as db:
         run = db.get(ResearchRun, run_id)
         if run is None:
@@ -64,7 +86,7 @@ def run_loop(run_id, stage, instruction, payload, schema, tools, allowed, client
             raise RuntimeError('Assessment candidate not found')
         if run.is_outdated or run.profile_version != candidate.profile_version or candidate.active_run_id not in (None, run.id):
             raise RuntimeError('Assessment or profile is stale; reassess before continuing.')
-        operation = 'chief_plan' if stage == 'plan' else stage
+        operation = gateway_operation or ('chief_plan' if stage == 'plan' else stage)
         context = ModelContext(operation, department, candidate.id, run.id, run.profile_version,
                                assignment_id, run.mode or candidate.mode)
         if context.mode == 'demo' and client is None:
@@ -96,11 +118,26 @@ def run_loop(run_id, stage, instruction, payload, schema, tools, allowed, client
                 }
                 if not previous_tools <= set(allowed) | {'finish_stage'}:
                     raise GatewayError('permissions_changed', 'Previous checkpoint tools exceed current permissions; review this run before retrying.')
+            estimated_tokens = None
+            if gateway_operation is not None:
+                if run.steps >= max_steps or run.tokens >= max_tokens or run.elapsed_seconds >= max_seconds:
+                    raise RuntimeError('Research budget exhausted. Review evidence or start a new candidate assessment; retries do not reset limits.')
+                estimated_input = len(json.dumps([messages, definitions], ensure_ascii=False).encode()) + 1024
+                run_tokens = getattr(run, 'tokens', None)
+                if not isinstance(run_tokens, int):
+                    raise RuntimeError('Assessment token usage is unavailable; cannot safely resolve a spending route.')
+                estimated_output = min(6000, max_tokens - run_tokens - estimated_input)
+                if estimated_output < 512:
+                    raise RuntimeError('Research context/token budget exhausted; start a fresh focused assessment')
+                estimated_tokens = (estimated_input, estimated_output)
             resolved = routing.resolve_route(
-                db, context.operation, department,
+                db, context.operation, department_id,
                 allow_injected_test=client is not None,
+                estimated_tokens=estimated_tokens,
             )
             if resolved['provider'] is None:
+                if gateway_operation is not None:
+                    raise GatewayError('route_denied', 'No authorized, capable, in-budget route is enabled for this operation.')
                 route = compatibility_route(client)
                 policy_id = None
             else:
@@ -134,13 +171,6 @@ def run_loop(run_id, stage, instruction, payload, schema, tools, allowed, client
         db.commit()
         checkpoint_id = checkpoint.id
 
-    definitions = [{'type': 'function', 'function': {'name': name,
-        'description': (INTAKE_DESCRIPTIONS if name in INTAKE_SCHEMAS else DESCRIPTIONS)[name],
-        'parameters': (INTAKE_SCHEMAS if name in INTAKE_SCHEMAS else TOOL_SCHEMAS)[name].model_json_schema()}} for name in allowed]
-    definitions.append({'type': 'function', 'function': {'name': 'finish_stage',
-        'description': 'Return the stage result with candid limitations. This never approves the result.',
-        'parameters': schema.model_json_schema()}})
-    gateway_tools = [ModelTool(**definition['function']) for definition in definitions]
     check_route(route, client)
     with open_adapter(client, timeout=45) as adapter:
         while True:
@@ -152,12 +182,12 @@ def run_loop(run_id, stage, instruction, payload, schema, tools, allowed, client
             if not pending:
                 with SessionLocal() as db:
                     run = db.get(ResearchRun, run_id)
-                    if run.steps >= MAX_STEPS or run.tokens >= MAX_TOKENS or run.elapsed_seconds >= MAX_SECONDS:
+                    if run.steps >= max_steps or run.tokens >= max_tokens or run.elapsed_seconds >= max_seconds:
                         raise RuntimeError('Research budget exhausted. Review evidence or start a new candidate assessment; retries do not reset limits.')
                     # UTF-8 bytes conservatively bound ordinary text token counts;
                     # reserve before calling so failures cannot evade the budget.
                     prompt_bound = len(json.dumps([messages, definitions], ensure_ascii=False).encode()) + 1024
-                    completion_limit = min(6000, MAX_TOKENS - run.tokens - prompt_bound)
+                    completion_limit = min(6000, max_tokens - run.tokens - prompt_bound)
                     if completion_limit < 512:
                         raise RuntimeError('Research context/token budget exhausted; start a fresh focused assessment')
                     reserved = prompt_bound + completion_limit

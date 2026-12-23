@@ -2,10 +2,14 @@
 import json
 import hashlib
 from datetime import datetime, timezone
+from urllib.parse import urlsplit
 from sqlalchemy import select, update, delete
 from .database import SessionLocal
 from .models import Candidate, ResearchRun, Evidence, SourceDocument, ToolExecution, OpportunityScore, GeneratedDossier
-from .schemas import RoutePlan, ResearchProposal, VerificationReport, Dossier
+from .schemas import (
+    EvidenceBackedValue, ProgrammeCitation, Requirement, RouteOption, RoutePlan, ResearchProposal,
+    UniversityProgrammeResearchProposal, VerificationReport, Dossier,
+)
 from .research_tools import ResearchTools, allowed_domains, source_url
 from .agent_loop import run_loop, MAX_STEPS, MAX_TOKENS, MAX_SECONDS
 from .agents import fail, log
@@ -19,6 +23,7 @@ from .case_memory import (
 
 RESEARCH = ('search_web', 'fetch_page', 'browse_page', 'extract_document', 'save_evidence',
             'read_evidence', 'compare_requirements', 'request_human_review')
+ACADEMIC_TRACKS = {'masters', 'bachelors'}
 
 
 def get_run(db, cid, run_id=None):
@@ -76,6 +81,104 @@ def evidence_records(db, run_id):
             for e, d in rows if permitted is None or e.id in permitted]
 
 
+def _generic_homepage(source):
+    segments = [part for part in urlsplit(source['url']).path.split('/') if part]
+    title = source['title'].strip().casefold()
+    generic_path = {
+        'de', 'en', 'study', 'studies', 'program', 'programs', 'programme',
+        'programmes', 'courses', 'course', 'universities', 'university',
+        'studying-in-germany', 'study-in-germany',
+    }
+    return (
+        len(segments) <= 1
+        or title in {'home', 'homepage', 'welcome', 'startseite'}
+        or len(segments) <= 3 and all(segment.casefold() in generic_path for segment in segments)
+    )
+
+
+def _programme_fields(programme):
+    for name in (
+        'institution', 'degree', 'intake', 'application_channel',
+        'subject_requirements', 'credit_requirements', 'language_requirements',
+        'fees', 'deadlines',
+    ):
+        value = getattr(programme, name)
+        values = value if isinstance(value, list) else [value]
+        for item in values:
+            if item.value:
+                yield name, item
+
+
+def validate_university_proposal(db, run, candidate, plan, proposal, remaining_option_limit):
+    if len(proposal.options) > remaining_option_limit:
+        raise RuntimeError('University Placement exceeded the shared ten-option limit')
+    focused_tracks = {route.track for route in plan.recommendations}
+    if not focused_tracks <= ACADEMIC_TRACKS:
+        raise RuntimeError('University programme operation received a nonacademic route')
+    evidence = {item['id']: item for item in evidence_records(db, run.id)}
+    fact_sources = authorized_quote_sources(db, candidate.id, run.profile_version)
+    options = []
+    for option in proposal.options:
+        if option.track not in focused_tracks:
+            raise RuntimeError('University Placement returned a track outside its assignment')
+        programme = option.programme.model_copy(deep=True)
+        def add_gap(message):
+            if len(programme.gaps) >= 20:
+                raise RuntimeError('Programme gaps exceed the declared output contract')
+            programme.gaps.append(message)
+
+        if programme.credit_equivalence.value:
+            programme.credit_equivalence = EvidenceBackedValue()
+        if not any('credit equivalence' in gap.casefold() for gap in programme.gaps):
+            add_gap('Candidate credit equivalence remains unverified; request an official institutional or recognition decision.')
+        if not programme.candidate_evidence:
+            add_gap('No exact candidate evidence was established for this programme option.')
+        for quote in programme.candidate_evidence:
+            if not quote_match_source(quote, candidate.raw_cv_text, fact_sources):
+                raise RuntimeError('Programme candidate_evidence must be an exact CV or authorized versioned-fact quote')
+        source_ids = set()
+        for field_name, claim in list(_programme_fields(programme)):
+            ids = [eid for eid in claim.evidence_ids if eid in evidence]
+            if len(ids) != len(claim.evidence_ids):
+                raise RuntimeError(f'Programme {field_name} references missing or cross-assessment evidence')
+            if field_name == 'deadlines':
+                ids = [eid for eid in ids if not _generic_homepage(evidence[eid])]
+                if not ids:
+                    programme.deadlines[programme.deadlines.index(claim)] = EvidenceBackedValue()
+                    add_gap('A generic homepage cannot establish an exact programme deadline; verify it on an official programme-specific source.')
+                    continue
+                claim.evidence_ids = ids
+            source_ids.update(ids)
+            option.requirements.append(Requirement(
+                claim=f'Programme {field_name.replace("_", " ")}: {claim.value}',
+                evidence_ids=ids,
+                candidate_fact='',
+                assessment='unknown',
+            ))
+        if len(option.requirements) > 32:
+            raise RuntimeError('Programme claims exceed the independent QA review budget')
+        citations = [
+            ProgrammeCitation(
+                evidence_id=eid, claim=evidence[eid]['claim'], excerpt=evidence[eid]['excerpt'],
+                title=evidence[eid]['title'], url=evidence[eid]['url'],
+                retrieved_at=evidence[eid]['retrieved_at'], method=evidence[eid]['method'],
+            )
+            for eid in sorted(source_ids)
+        ]
+        programme.citations = citations
+        options.append(RouteOption.model_validate(
+            option.model_copy(update={'programme': programme}).model_dump()
+        ))
+    normalized = ResearchProposal(
+        options=options,
+        unavailable_tracks=proposal.unavailable_tracks,
+        unavailable_reasons=proposal.unavailable_reasons,
+        limitations=proposal.limitations,
+    )
+    validate_routes(plan, normalized)
+    return normalized
+
+
 def verify_mechanically(db, run, candidate, proposal, report):
     expected = {(o.id, i) for o in proposal.options for i in range(len(o.requirements))}
     reviews = {(r.option_id, r.requirement_index): r for r in report.reviews}
@@ -86,6 +189,11 @@ def verify_mechanically(db, run, candidate, proposal, report):
     eligible, issues = [], {}
     for option in proposal.options:
         reasons = []
+        if option.programme:
+            fact_sources = authorized_quote_sources(db, candidate.id, run.profile_version)
+            for quote in option.programme.candidate_evidence:
+                if not quote_match_source(quote, candidate.raw_cv_text, fact_sources):
+                    reasons.append('Programme candidate evidence is not an exact supplied CV or authorized versioned fact quote')
         for i, req in enumerate(option.requirements):
             if reviews[option.id, i].verdict != 'supported':
                 reasons.append(f'Requirement {i + 1}: {reviews[option.id, i].reason}')
@@ -200,6 +308,12 @@ def process_research_candidate(cid, run_id=None, expected_profile_version=None, 
                 run.plan, run.stage = plan.model_dump_json(), 'research'
                 from .research_reuse import reusable_options
                 carried = reusable_options(db, run, plan)
+                carried = carried.model_copy(update={
+                    'options': [
+                        option for option in carried.options
+                        if option.track not in ACADEMIC_TRACKS or option.programme is not None
+                    ],
+                })
                 retained = {o.track for o in carried.options}
                 focused_plan = plan.model_copy(update={
                     'recommendations': [r for r in plan.recommendations if r.track not in retained]})
@@ -209,15 +323,89 @@ def process_research_candidate(cid, run_id=None, expected_profile_version=None, 
                 log(db, cid, 'Academic & placement specialist', 'Researching the orchestrator’s recommended tracks: ' + ', '.join(r.track for r in plan.recommendations))
                 db.commit()
             if focused_plan.recommendations:
-                fresh = run_loop(rid, 'research', 'Follow the supplied orchestrator plan. Research concrete degree programmes for academic tracks; vocational occupations/providers and training requirements for ausbildung; employment and qualification recognition for skilled_work; official migration requirements for opportunity_card or blue_card. Address EVERY recommended track with options or unavailable_tracks, and no other tracks. Use tools to retrieve sources and save exact supporting evidence for each material requirement. Check language, qualifications, recognition, application conditions, funding/fees, offer and salary conditions where applicable. Partial coverage must be explicit in unresolved_questions and limitations. Never claim all eligibility criteria are satisfied. Candidate facts must be exact quotes from the supplied CV or authorized versioned facts. Separate verified documents from self-reported statements. Mark missing facts unknown. Return zero options when evidence is unavailable. Respect remaining_option_limit across all tracks.',
-                    {'profile': {**base_profile, 'authorized_facts': research_facts}, 'orchestrator_plan': focused_plan.model_dump(),
-                     'remaining_option_limit': 10 - len(carried.options), 'official_domains': allowed_domains()}, ResearchProposal, tools, RESEARCH)
+                remaining = 10 - len(carried.options)
+                academic_plan = focused_plan.model_copy(update={
+                    'recommendations': [r for r in focused_plan.recommendations if r.track in ACADEMIC_TRACKS],
+                })
+                placement_plan = focused_plan.model_copy(update={
+                    'recommendations': [r for r in focused_plan.recommendations if r.track not in ACADEMIC_TRACKS],
+                })
+                academic = ResearchProposal(options=[], unavailable_tracks=[], limitations=[])
+                if academic_plan.recommendations:
+                    if remaining:
+                        academic_result = run_loop(
+                            rid, 'university_programmes',
+                            'You are University Placement. Research bachelor’s and master’s programmes only. Return programme-level options with institution, degree, intake, application channel, subject and credit requirements, language, fees, deadlines, exact candidate evidence, gaps and next action. Cite saved evidence IDs for every known programme claim. Use direct official sources; a generic homepage cannot establish an exact deadline. Keep credit equivalence unknown unless the supplied official evidence is an explicit institutional or recognition decision. Preserve each distinct intake as a separate option when relevant. Address every assigned academic track with sourced options or explicit unavailability; never exceed remaining_option_limit. Do not decide eligibility, submit applications, or send messages.',
+                            {
+                                'profile': {**base_profile, 'authorized_facts': research_facts},
+                                'orchestrator_plan': academic_plan.model_dump(),
+                                'remaining_option_limit': remaining,
+                                'official_domains': allowed_domains(),
+                                '_gateway_operation': 'university_programme_research',
+                            },
+                            UniversityProgrammeResearchProposal, tools, RESEARCH,
+                        )
+                        with SessionLocal() as db:
+                            candidate, run = db.get(Candidate, cid), db.get(ResearchRun, rid)
+                            academic = validate_university_proposal(
+                                db, run, candidate, academic_plan, academic_result, remaining,
+                            )
+                        remaining -= len(academic.options)
+                    else:
+                        academic = ResearchProposal(
+                            options=[],
+                            unavailable_tracks=[route.track for route in academic_plan.recommendations],
+                            unavailable_reasons=[
+                                {
+                                    'track': route.track,
+                                    'reason': 'No shared option capacity remained after carried research.',
+                                }
+                                for route in academic_plan.recommendations
+                            ],
+                            limitations=['No shared option capacity remained after carried research.'],
+                        )
+                placement = ResearchProposal(options=[], unavailable_tracks=[], limitations=[])
+                if placement_plan.recommendations and remaining:
+                    placement = run_loop(
+                        rid, 'research',
+                        'Follow the supplied orchestrator plan. Research vocational occupations/providers and training requirements for ausbildung; employment and qualification recognition for skilled_work; official migration requirements for opportunity_card or blue_card. Address EVERY recommended track with options or unavailable_tracks, and no other tracks. Use tools to retrieve sources and save exact supporting evidence for each material requirement. Check qualifications, recognition, application conditions, funding/fees, offer and salary conditions where applicable. Partial coverage must be explicit in unresolved_questions and limitations. Never claim all eligibility criteria are satisfied. Candidate facts must be exact quotes from the supplied CV or authorized versioned facts. Separate verified documents from self-reported statements. Mark missing facts unknown. Return zero options when evidence is unavailable. Respect remaining_option_limit across all tracks.',
+                        {
+                            'profile': {**base_profile, 'authorized_facts': research_facts},
+                            'orchestrator_plan': placement_plan.model_dump(),
+                            'remaining_option_limit': remaining,
+                            'official_domains': allowed_domains(),
+                        },
+                        ResearchProposal, tools, RESEARCH,
+                    )
+                    validate_routes(placement_plan, placement)
+                elif placement_plan.recommendations:
+                    placement = ResearchProposal(
+                        options=[],
+                        unavailable_tracks=[route.track for route in placement_plan.recommendations],
+                        unavailable_reasons=[
+                            {
+                                'track': route.track,
+                                'reason': 'No shared option capacity remained after carried and University Placement options.',
+                            }
+                            for route in placement_plan.recommendations
+                        ],
+                        limitations=['No shared option capacity remained after carried and University Placement options.'],
+                    )
+                fresh = ResearchProposal(
+                    options=[*academic.options, *placement.options],
+                    unavailable_tracks=[*academic.unavailable_tracks, *placement.unavailable_tracks],
+                    unavailable_reasons=[*academic.unavailable_reasons, *placement.unavailable_reasons],
+                    limitations=list(dict.fromkeys([*academic.limitations, *placement.limitations])),
+                )
                 validate_routes(focused_plan, fresh)
             else:
                 fresh = ResearchProposal(options=[], unavailable_tracks=[], limitations=[])
             proposal = ResearchProposal(
                 options=[*carried.options, *fresh.options], unavailable_tracks=fresh.unavailable_tracks,
+                unavailable_reasons=[*carried.unavailable_reasons, *fresh.unavailable_reasons],
                 limitations=list(dict.fromkeys([*carried.limitations, *fresh.limitations])))
+            if len(proposal.options) > 10:
+                raise RuntimeError('Combined University Placement and carried research exceeded the shared ten-option limit')
             validate_routes(plan, proposal)
             with SessionLocal() as db:
                 candidate, run = db.get(Candidate, cid), db.get(ResearchRun, rid)
@@ -232,7 +420,7 @@ def process_research_candidate(cid, run_id=None, expected_profile_version=None, 
                 db.commit()
             if stop_after_research:
                 return
-            report = run_loop(rid, 'verify', 'Independently verify every option requirement exactly once. Check that the supplied source excerpts actually support the entire claim and apply to the stated programme/authority/track, not merely a related topic. Mark unsupported or contradictory claims explicitly. Identify missing requirements and limitations. Source support never proves candidate eligibility. Do not rubber-stamp specialist conclusions.',
+            report = run_loop(rid, 'verify', 'Independently verify every option requirement exactly once, including each flattened programme-level institution, degree, intake, application-channel, subject, credit, language, fee and deadline claim. Check that the supplied source excerpts actually support the entire claim and apply to the stated programme/authority/track, not merely a related topic. Generic homepages cannot establish exact deadlines. Unknown credit equivalence remains unresolved. Check candidate_evidence only as exact supplied candidate quotes; do not infer eligibility. Mark unsupported or contradictory claims explicitly. Identify missing requirements and limitations. Source support never proves candidate eligibility. Do not rubber-stamp specialist conclusions.',
                 {'profile': {**base_profile, 'authorized_facts': verify_facts}, 'proposal': proposal.model_dump(), 'evidence': sources}, VerificationReport, tools,
                 ('read_evidence', 'compare_requirements', 'request_human_review'))
         validate_routes(plan, proposal)
@@ -267,7 +455,7 @@ def verify_research_candidate(cid, rid):
     else:
         report = run_loop(
             rid, 'verify',
-            'Independently verify every option requirement exactly once. Check exact source support, applicability, freshness, contradictions and missing facts. Source support never proves eligibility. Request director review; never approve.',
+            'Independently verify every option requirement exactly once, including flattened programme-level claims. Check exact source support, programme applicability, freshness, contradictions and missing facts. Generic homepages cannot establish exact deadlines. Unknown credit equivalence remains unresolved. Source support never proves eligibility. Request director review; never approve.',
             {'profile': profile, 'proposal': proposal.model_dump(), 'evidence': sources},
             VerificationReport, tools, ('read_evidence', 'compare_requirements', 'request_human_review'),
         )
@@ -289,8 +477,23 @@ def finish_verification(cid, rid, plan, proposal, report):
             if c.name == 'request_human_review' and c.result and not json.loads(c.result).get('error')
         ]
         from .models import IntakeBrief
+        review_questions = list(tool_questions)
+        for option in proposal.options:
+            if option.track in ACADEMIC_TRACKS and (
+                any('recognition' in question.casefold() or 'equivalen' in question.casefold()
+                    for question in option.unresolved_questions)
+                or (option.programme and any(
+                    'recognition' in gap.casefold() or 'equivalen' in gap.casefold()
+                    for gap in option.programme.gaps
+                ))
+            ):
+                review_questions.append(
+                    'Immigration & Recognition is planned and unavailable. Chief/director review is required for unresolved academic recognition or credit equivalence on option '
+                    + option.id + '.'
+                )
         if not db.scalar(select(IntakeBrief.id).where(IntakeBrief.assessment_id == rid)):
-            sync_assessment_questions(db, cid, rid, [*plan.missing_profile_information, *tool_questions])
+            review_questions = [*plan.missing_profile_information, *review_questions]
+        sync_assessment_questions(db, cid, rid, review_questions)
         if candidate.profile_version != run.profile_version:
             run.is_outdated = True
             run.outdated_reason = 'Candidate facts changed while this assessment was running. Request reassessment.'

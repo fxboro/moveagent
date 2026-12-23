@@ -21,7 +21,10 @@ from backend.models import (
     Candidate, CandidateFact, DepartmentAssignment, DispatchControl, Evidence,
     FactProposal, IntakeBrief, IntakeRoute, ResearchRun, SourceDocument,
 )
-from backend.schemas import IntakeAnalysis, ResearchProposal, RoutePlan, VerificationReport
+from backend.schemas import (
+    IntakeAnalysis, ResearchProposal, RoutePlan, UniversityProgrammeResearchProposal,
+    VerificationReport,
+)
 
 PROFILE = {
     'name': 'Intelligence Synthetic Graduate',
@@ -72,6 +75,36 @@ def provider(calls, *, conflict=False, fail_chief=False, work_uses_certificate=F
                 'combination_strategy': 'Research academic requirements now and work discovery independently; no offer-dependent conclusion without documentation.',
                 'missing_profile_information': ['An undocumented offer does not block academic research'],
             })
+        if stage == 'university_programmes':
+            doc = tools.store_document('https://www.daad.de/en/study/programmes/', 'Synthetic programme requirement', QUOTE, [], 'http')
+            eid = tools.save_evidence(doc['document_id'], QUOTE, QUOTE)['evidence_id']
+            return UniversityProgrammeResearchProposal.model_validate({
+                'options': [{
+                    'id': 'masters-synthetic', 'track': 'masters', 'title': 'masters independent research',
+                    'institution_or_authority': 'Synthetic institution',
+                    'rationale': 'Source-supported programme research, not an admission or eligibility decision.',
+                    'requirements': [{
+                        'claim': QUOTE, 'evidence_ids': [eid], 'candidate_fact': 'BSc computer science.',
+                        'assessment': 'potential_match',
+                    }],
+                    'next_steps': ['Director must verify all remaining conditions'],
+                    'unresolved_questions': ['Recognition remains unresolved.'],
+                    'programme': {
+                        'institution': {'value': 'Synthetic institution', 'evidence_ids': [eid]},
+                        'degree': {'value': 'Master of Science', 'evidence_ids': [eid]},
+                        'intake': {'value': 'Winter 2027', 'evidence_ids': [eid]},
+                        'application_channel': {'value': 'University portal', 'evidence_ids': [eid]},
+                        'subject_requirements': [], 'credit_requirements': [],
+                        'credit_equivalence': {'value': None, 'evidence_ids': []},
+                        'language_requirements': [], 'fees': [], 'deadlines': [],
+                        'candidate_evidence': ['BSc computer science.'],
+                        'gaps': ['Recognition requires an institutional decision.'],
+                        'next_action': 'Request an institutional recognition review.',
+                    },
+                }],
+                'unavailable_tracks': [], 'unavailable_reasons': [],
+                'limitations': ['Synthetic source double only.'],
+            })
         if stage == 'research':
             requested = [r['track'] for r in payload['orchestrator_plan']['recommendations']]
             doc = tools.store_document('https://www.daad.de/en/', 'Synthetic qualification requirement', QUOTE, [], 'http')
@@ -91,8 +124,11 @@ def provider(calls, *, conflict=False, fail_chief=False, work_uses_certificate=F
             })
         assert stage == 'verify'
         return VerificationReport(
-            reviews=[dict(option_id=o['id'], requirement_index=0, verdict='supported', reason='Exact synthetic source support.')
-                     for o in payload['proposal']['options']],
+            reviews=[
+                dict(option_id=o['id'], requirement_index=index, verdict='supported', reason='Exact synthetic source support.')
+                for o in payload['proposal']['options']
+                for index, _ in enumerate(o['requirements'])
+            ],
             limitations=['No final candidate eligibility or offer is established.'],
         )
     return run
@@ -118,7 +154,9 @@ def test_graduate_academic_research_proceeds_with_unknown_offer_and_director_pro
         assert routes['masters']['question_ids'] == []
         assert routes['skilled_work']['state'] == 'conditional'
         assert routes['skilled_work']['question_ids']
-        assert len(detail['case_record']['questions']) == 1
+        assert any(q['category'] == 'offer_details' for q in detail['case_record']['questions'])
+        assert any('Immigration & Recognition is planned' in q['question']
+                   for q in detail['case_record']['questions'])
         question = intake['brief']['questions'][0]
         assert question['affected_tracks'] == ['skilled_work'] and question['decision_impact']
         inbox = client.get('/case-inbox').json()
@@ -129,7 +167,7 @@ def test_graduate_academic_research_proceeds_with_unknown_offer_and_director_pro
             assert [a.department_id for a in assignments] == ['candidate_intelligence', 'university_placement', 'quality_assurance']
             assert json.loads(assignments[1].dependency_ids) == [assignments[0].id]
             assert 'Opened because: masters:' in assignments[1].objective
-        assert [s for _, s, _ in calls] == ['intake', 'plan', 'research', 'verify']
+        assert [s for _, s, _ in calls] == ['intake', 'plan', 'university_programmes', 'research', 'verify']
         pid = intake['proposals'][0]['id']
         assert client.post(f'/candidates/{cid}/fact-proposals/{pid}/decision',
                            json={'action': 'accept', 'expected_profile_version': 999}).status_code == 409
@@ -181,9 +219,13 @@ def test_certificate_revision_invalidates_only_academic_dependency_and_reuses_sa
         assert client.get(f"/candidates/{other['candidate_id']}/intelligence").json() == other_before
         refreshed = client.post(f'/candidates/{cid}/assessments/reassess',
                                 json={'expected_profile_version': 3}).json()['assessment_id']
-        research = next(p for rid, stage, p in calls if rid == refreshed and stage == 'research')
-        expected = ['masters', 'skilled_work'] if expired or work_uses_certificate else ['masters']
-        assert [r['track'] for r in research['orchestrator_plan']['recommendations']] == expected
+        research = next(p for rid, stage, p in calls if rid == refreshed and stage == 'university_programmes')
+        assert [r['track'] for r in research['orchestrator_plan']['recommendations']] == ['masters']
+        work_research = [p for rid, stage, p in calls if rid == refreshed and stage == 'research']
+        if expired or work_uses_certificate:
+            assert [r['track'] for r in work_research[0]['orchestrator_plan']['recommendations']] == ['skilled_work']
+        else:
+            assert not work_research
         current = client.get(f'/candidates/{cid}').json()
         assert current['current_status'] == 'awaiting_approval'
         assert current['research']['approved_ids'] == [] and current['dossiers'] == []
@@ -194,6 +236,9 @@ def test_certificate_revision_invalidates_only_academic_dependency_and_reuses_sa
             for requirement in current['research']['proposal']['options']:
                 for eid in requirement['requirements'][0]['evidence_ids']:
                     assert db.get(Evidence, eid).run_id == refreshed
+                if requirement.get('programme'):
+                    for citation in requirement['programme']['citations']:
+                        assert db.get(Evidence, citation['evidence_id']).run_id == refreshed
         historical = client.get(f'/candidates/{cid}?assessment_id={first}').json()
         assert historical['research']['proposal']['options']
         assert historical['intelligence']['brief']['profile_version'] == 2
@@ -248,7 +293,9 @@ def test_intake_retry_preserves_brief_proposals_and_handoff(monkeypatch):
         assert client.get(f'/candidates/{cid}').json()['current_status'] == 'failed'
         assert client.post(f'/candidates/{cid}/retry').status_code == 202
         assert client.get(f'/candidates/{cid}').json()['current_status'] == 'awaiting_approval'
-        assert [s for _, s, _ in calls] == ['intake', 'plan', 'plan', 'research', 'verify']
+        assert [s for _, s, _ in calls] == [
+            'intake', 'plan', 'plan', 'university_programmes', 'research', 'verify',
+        ]
         with SessionLocal() as db:
             assert len(list(db.scalars(select(IntakeBrief).where(IntakeBrief.assessment_id == rid)))) == 1
             assert len(list(db.scalars(select(FactProposal).where(FactProposal.assessment_id == rid)))) == 1

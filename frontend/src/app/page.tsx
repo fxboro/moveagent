@@ -284,7 +284,7 @@ export default function CommandCenter() {
       <header className="topbar">
         <div><span className="muted">Workspace</span><span className="slash">/</span>{pageTitle}</div>
         <div className="topbar-right"><span className="status-dot" />{inbox ? `${inbox.mode === 'demo' ? 'Demo' : 'Live'} mode` : 'Connecting'}
-          {privacyHealth && <span className="privacy-status" title={`${privacyHealth.privacy_policy} · ${privacyHealth.local_inference.status}`}>
+          {privacyHealth?.privacy_policy && <span className="privacy-status" title={`${privacyHealth.privacy_policy}${privacyHealth.local_inference ? ` · ${privacyHealth.local_inference.status}` : ''}`}>
             {privacyHealth.privacy_policy.replaceAll('_', '-')}
           </span>}
           <a href="#market" aria-label="View market updates"><Bell size={18} /></a><span className="avatar">MA</span></div>
@@ -297,7 +297,7 @@ export default function CommandCenter() {
         {error && <div className="error" role="alert">{error}<button onClick={() => { setError(''); void refresh().catch(e => setError(e.message)); }} aria-label="Retry connection">Retry</button></div>}
         {inbox?.mode === 'demo' && <div className="demo-banner"><Sparkles size={15} /> Demonstration workspace — demo cases cannot authorize live research or drafting. Live GPT-4o requires backend configuration.</div>}
         {privacyHealth?.privacy_policy === 'local_only' && <div className="demo-banner" role="status">
-          <ShieldCheck size={15} /> Local-only extraction — model calls and external tools are blocked. {privacyHealth.local_inference.setup || 'Loopback inference is available.'}
+          <ShieldCheck size={15} /> Local-only extraction — model calls and external tools are blocked. {privacyHealth.local_inference?.setup || 'Local inference status unavailable.'}
         </div>}
         {privacyHealth?.privacy_policy === 'hybrid' && <div className="demo-banner" role="status">
           <ShieldCheck size={15} /> Hybrid policy — candidate text and local transcripts stay local; cloud stages receive only authorized fields. External tools are disabled.

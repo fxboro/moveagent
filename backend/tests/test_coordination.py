@@ -22,7 +22,10 @@ from backend.models import (
     DispatchControl, ResearchRun, ToolExecution,
 )
 from backend.research_tools import ResearchTools
-from backend.schemas import IntakeAnalysis, ResearchProposal, RoutePlan, VerificationReport
+from backend.schemas import (
+    IntakeAnalysis, ResearchProposal, RoutePlan, UniversityProgrammeResearchProposal,
+    VerificationReport,
+)
 
 PROFILE = {
     'name': 'Coordination Synthetic Degree',
@@ -46,22 +49,43 @@ def degree_provider(rid, stage, instruction, payload, schema, tools, allowed):
                               conflicts=[], questions=[], limitations=['Synthetic provider double.'])
     if stage == 'plan':
         return RoutePlan.model_validate(PLAN)
-    if stage == 'research':
+    if stage == 'university_programmes':
         document = tools.store_document('https://www.daad.de/en/', 'Synthetic official requirement', QUOTE, [], 'http')
         eid = tools.save_evidence(document['document_id'], QUOTE, QUOTE)['evidence_id']
-        return ResearchProposal.model_validate({
+        return UniversityProgrammeResearchProposal.model_validate({
             'options': [dict(id='degree-option', track='masters', title='Synthetic degree option',
                              institution_or_authority='Synthetic institution',
                              rationale='Conditional programme-level research for a synthetic degree.',
                              requirements=[dict(claim=QUOTE, evidence_ids=[eid],
                                                 candidate_fact='BSc computer science.', assessment='potential_match')],
-                             next_steps=['Verify the transcript'], unresolved_questions=['Credit equivalence unknown'])],
-            'unavailable_tracks': [], 'limitations': ['Synthetic test source; no final eligibility decision.'],
+                             next_steps=['Verify the transcript'], unresolved_questions=['Credit equivalence unknown'],
+                             programme=dict(
+                                 institution=dict(value='Synthetic institution', evidence_ids=[eid]),
+                                 degree=dict(value='Master of Science', evidence_ids=[eid]),
+                                 intake=dict(value='Winter 2027', evidence_ids=[eid]),
+                                 application_channel=dict(value='Institution portal', evidence_ids=[eid]),
+                                 subject_requirements=[], credit_requirements=[],
+                                 credit_equivalence=dict(value=None, evidence_ids=[]),
+                                 language_requirements=[], fees=[], deadlines=[],
+                                 candidate_evidence=['BSc computer science.'], gaps=[],
+                                 next_action='Confirm transcript requirements.',
+                             ))],
+            'unavailable_tracks': [], 'unavailable_reasons': [],
+            'limitations': ['Synthetic test source; no final eligibility decision.'],
+        })
+    if stage == 'research':
+        return ResearchProposal.model_validate({
+            'options': [], 'unavailable_tracks': [], 'limitations': [],
         })
     assert stage == 'verify'
     assert payload['evidence']
-    return VerificationReport(reviews=[dict(option_id='degree-option', requirement_index=0,
-                                            verdict='supported', reason='Exact synthetic source support.')],
+    proposal = payload['proposal']
+    return VerificationReport(reviews=[
+        dict(option_id=option['id'], requirement_index=index, verdict='supported',
+             reason='Exact synthetic source support.')
+        for option in proposal['options']
+        for index, _ in enumerate(option['requirements'])
+    ],
                               limitations=['Candidate fit remains conditional.'])
 
 
@@ -170,7 +194,7 @@ def test_qa_retry_reuses_research_and_clears_the_resolved_failure(monkeypatch):
         detail = client.get(f'/candidates/{cid}').json()
         assert detail['current_status'] == 'awaiting_approval'
         assert detail['error'] is None
-        assert stages == ['intake', 'plan', 'research', 'verify', 'verify']
+        assert stages == ['intake', 'plan', 'university_programmes', 'verify', 'verify']
         with SessionLocal() as db:
             assert db.get(ResearchRun, rid).error is None
             assert db.get(DepartmentAssignment, qa.id).attempts == 2

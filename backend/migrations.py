@@ -6,6 +6,7 @@ DEPARTMENT_COORDINATION_MIGRATION = '20261216_department_coordination'
 CANDIDATE_INTELLIGENCE_MIGRATION = '20261216_candidate_intelligence'
 MODEL_GATEWAY_MIGRATION = '20261217_model_gateway'
 ROUTING_SPENDING_MIGRATION = '20261223_routing_spending'
+UNIVERSITY_PROGRAMME_GATEWAY_MIGRATION = '20261224_university_programme_gateway'
 
 
 def upgrade_routing_spending(engine: Engine):
@@ -124,6 +125,79 @@ def downgrade_routing_spending(engine: Engine):
         connection.execute(text(
             'DELETE FROM schema_migrations WHERE id=:id'
         ), {'id': ROUTING_SPENDING_MIGRATION})
+
+
+def upgrade_university_programme_gateway(engine: Engine):
+    from .models import ModelRoutingPolicy
+    import json
+    import os
+    with engine.begin() as connection:
+        connection.execute(text(
+            'CREATE TABLE IF NOT EXISTS schema_migrations '
+            '(id TEXT PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)'
+        ))
+        ModelRoutingPolicy.__table__.create(connection, checkfirst=True)
+        exists = connection.execute(text(
+            'SELECT count(*) FROM model_routing_policies '
+            "WHERE operation='university_programme_research' "
+            "AND department='university_placement'"
+        )).scalar_one()
+        if not exists:
+            connection.execute(text(
+                'INSERT INTO model_routing_policies '
+                '(key, version, operation, department, provider, model, protocol, capabilities, '
+                'data_permissions, estimated_price, preference, enabled, active, reason, created_at) '
+                'VALUES (:key, :version, :operation, :department, :provider, :model, :protocol, '
+                ':capabilities, :data_permissions, :estimated_price, :preference, :enabled, :active, :reason, CURRENT_TIMESTAMP)'
+            ), {
+                'key': 'compatibility-university-programme-research',
+                'version': 'compatibility-v1',
+                'operation': 'university_programme_research',
+                'department': 'university_placement',
+                'provider': 'openai',
+                'model': os.getenv('OPENAI_MODEL', 'gpt-4o'),
+                'protocol': 'openai-chat-completions',
+                'capabilities': json.dumps(['tool_calls', 'structured_output', 'external_tools']),
+                'data_permissions': json.dumps({
+                    'cloud_authorized': True, 'hybrid': True, 'local_only': False,
+                }),
+                'estimated_price': json.dumps({}),
+                'preference': 100,
+                'enabled': 1,
+                'active': 1,
+                'reason': 'Retains the tested compatible route; switching requires an explicit director policy edit.',
+            })
+        connection.execute(text(
+            'INSERT OR IGNORE INTO schema_migrations (id) VALUES (:id)'
+        ), {'id': UNIVERSITY_PROGRAMME_GATEWAY_MIGRATION})
+
+
+def downgrade_university_programme_gateway(engine: Engine):
+    with engine.begin() as connection:
+        active = connection.execute(text(
+            "SELECT count(*) FROM department_assignments WHERE state='running'"
+        )).scalar_one()
+        if active:
+            raise RuntimeError('Stop the local worker before rolling back University Placement routing.')
+        seeded = connection.execute(text(
+            "SELECT id FROM model_routing_policies WHERE key='compatibility-university-programme-research'"
+        )).all()
+        for (policy_id,) in seeded:
+            has_history = connection.execute(text(
+                'SELECT count(*) FROM model_policy_history WHERE policy_id=:id'
+            ), {'id': policy_id}).scalar_one()
+            has_usage = connection.execute(text(
+                "SELECT count(*) FROM model_spending_ledger WHERE operation='university_programme_research'"
+            )).scalar_one()
+            has_pin = connection.execute(text(
+                "SELECT count(*) FROM model_route_pins WHERE operation='university_programme_research'"
+            )).scalar_one()
+            if has_history or has_usage or has_pin:
+                raise RuntimeError('Disable the operation and retain its policy, ledger and checkpoint history; rollback is not data-safe.')
+            connection.execute(text('DELETE FROM model_routing_policies WHERE id=:id'), {'id': policy_id})
+        connection.execute(text(
+            'DELETE FROM schema_migrations WHERE id=:id'
+        ), {'id': UNIVERSITY_PROGRAMME_GATEWAY_MIGRATION})
 
 
 def upgrade_model_gateway(engine: Engine):

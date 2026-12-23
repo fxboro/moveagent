@@ -5,6 +5,34 @@ info:
   description: Local liveness and configuration readiness only; no provider probes or secrets.
 servers:
   - url: http://127.0.0.1:8013
+x-moveagent-model-operations:
+  university_programme_research:
+    department: university_placement
+    minimumInputs:
+      - profile.authorized_facts
+      - orchestrator_plan.recommendations
+      - remaining_option_limit
+      - official_domains
+    requiredCapabilities: [tool_calls, structured_output, external_tools]
+    outputSchema: UniversityProgrammeResearchProposal
+    permittedTools:
+      - search_web
+      - fetch_page
+      - browse_page
+      - extract_document
+      - save_evidence
+      - read_evidence
+      - compare_requirements
+      - request_human_review
+    budget:
+      maxSteps: 36
+      maxTokens: 100000
+      maxSeconds: 600
+      optionLimit: shared-assessment-limit-10
+    failureBehavior: >
+      Fail the assignment visibly and retain the route pin, budget, checkpoint
+      and tool receipts. Chief may retry/resume within existing limits. Never
+      silently switch providers or relax permissions.
 paths:
   /model-settings:
     get:

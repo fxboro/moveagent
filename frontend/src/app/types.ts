@@ -117,9 +117,9 @@ export type PrivacyHealth = {
   status: 'ok';
   mode: 'demo' | 'live';
   model: string;
-  model_readiness: 'demo' | 'ready' | 'missing_credentials' | 'blocked' | 'configuration_error';
-  privacy_policy: 'local_only' | 'cloud_authorized' | 'hybrid';
-  local_inference: { status: 'available' | 'missing_model' | 'unavailable' | 'configuration_error'; model: string; setup: string };
+  model_readiness?: 'demo' | 'ready' | 'missing_credentials' | 'blocked' | 'configuration_error';
+  privacy_policy?: 'local_only' | 'cloud_authorized' | 'hybrid';
+  local_inference?: { status: 'available' | 'missing_model' | 'unavailable' | 'configuration_error'; model: string; setup: string };
 };
 
 export async function api<T>(path: string, options?: RequestInit): Promise<T> {

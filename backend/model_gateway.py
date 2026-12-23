@@ -7,12 +7,95 @@ from typing import Any, Literal
 
 from openai import APIError, DefaultHttpxClient, OpenAI
 from .privacy import data_policy, PrivacyBlock
+from .schemas import UniversityProgrammeResearchProposal
 
 MODEL = os.getenv('OPENAI_MODEL', 'gpt-4o')
 PROVIDER = 'openai'
 PROTOCOL = 'openai-chat-completions'
 POLICY_VERSION = 'compatibility-v1'
 DEFAULT_ENDPOINT = 'https://api.openai.com/v1'
+
+
+@dataclass(frozen=True)
+class GatewayOperation:
+    operation: str
+    department: str
+    minimum_inputs: tuple[str, ...]
+    required_capabilities: tuple[str, ...]
+    output_schema: type
+    permitted_tools: tuple[str, ...]
+    max_steps: int
+    max_tokens: int
+    max_seconds: int
+    failure_behavior: str
+
+
+GATEWAY_OPERATIONS = {
+    'university_programme_research': GatewayOperation(
+        operation='university_programme_research',
+        department='university_placement',
+        minimum_inputs=(
+            'profile.authorized_facts',
+            'orchestrator_plan.recommendations',
+            'remaining_option_limit',
+            'official_domains',
+        ),
+        required_capabilities=('tool_calls', 'structured_output', 'external_tools'),
+        output_schema=UniversityProgrammeResearchProposal,
+        permitted_tools=(
+            'search_web', 'fetch_page', 'browse_page', 'extract_document',
+            'save_evidence', 'read_evidence', 'compare_requirements',
+            'request_human_review',
+        ),
+        max_steps=36,
+        max_tokens=100000,
+        max_seconds=600,
+        failure_behavior=(
+            'Fail the current University Placement assignment visibly; retain route pin, '
+            'budget, checkpoint and tool receipts. Chief may retry/resume within existing '
+            'limits. Do not silently use another provider or relax permissions.'
+        ),
+    ),
+}
+
+
+def validate_operation_contract(operation: str, payload: dict[str, Any], schema: type,
+                                allowed_tools: tuple[str, ...] | list[str],
+                                department: str | None) -> GatewayOperation:
+    contract = GATEWAY_OPERATIONS.get(operation)
+    if contract is None:
+        raise GatewayError('operation_not_registered', 'The requested model operation has no gateway declaration.')
+    if schema is not contract.output_schema:
+        raise GatewayError('operation_schema_mismatch', 'The operation output schema does not match its gateway declaration.')
+    if department != contract.department:
+        raise GatewayError('operation_department_mismatch', 'The operation is not registered for this department.')
+    missing = []
+    for path in contract.minimum_inputs:
+        value: Any = payload
+        for component in path.split('.'):
+            if not isinstance(value, dict) or component not in value:
+                value = None
+                break
+            value = value[component]
+        if value is None:
+            missing.append(path)
+    if missing:
+        raise GatewayError(
+            'operation_input_missing',
+            'The operation is missing minimum input fields: ' + ', '.join(missing),
+        )
+    if not isinstance(payload['profile']['authorized_facts'], dict):
+        raise GatewayError('operation_input_invalid', 'Authorized facts must be a structured object.')
+    if not isinstance(payload['orchestrator_plan']['recommendations'], list) or not payload['orchestrator_plan']['recommendations']:
+        raise GatewayError('operation_input_invalid', 'At least one orchestrator recommendation is required.')
+    if not isinstance(payload['official_domains'], (list, tuple)) or not payload['official_domains']:
+        raise GatewayError('operation_input_invalid', 'The operator-managed official domain allowlist is required.')
+    if not set(allowed_tools) <= set(contract.permitted_tools):
+        raise GatewayError('operation_tools_forbidden', 'The operation requested tools outside its declared permissions.')
+    limit = payload['remaining_option_limit']
+    if not isinstance(limit, int) or isinstance(limit, bool) or limit < 0 or limit > 10:
+        raise GatewayError('operation_budget_invalid', 'The remaining overall option limit must be between zero and ten.')
+    return contract
 
 
 class GatewayError(RuntimeError):

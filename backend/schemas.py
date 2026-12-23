@@ -183,32 +183,103 @@ class Requirement(StrictModel):
     assessment: Literal['potential_match', 'gap', 'unknown']
 
 
+class EvidenceBackedValue(StrictModel):
+    value: str | None = Field(default=None, max_length=1500)
+    evidence_ids: list[int] = Field(default_factory=list, max_length=6)
+
+    @model_validator(mode='after')
+    def require_sources_for_known_value(self):
+        if self.value and not self.evidence_ids:
+            raise ValueError('A sourced programme value requires at least one evidence ID')
+        return self
+
+
+class ProgrammeCitation(StrictModel):
+    evidence_id: int
+    claim: str
+    excerpt: str
+    title: str
+    url: str
+    retrieved_at: str
+    method: Literal['http', 'browser']
+
+
+class TrackUnavailability(StrictModel):
+    track: Track
+    reason: str = Field(min_length=10, max_length=1000)
+
+
+class ProgrammeDetails(StrictModel):
+    institution: EvidenceBackedValue
+    degree: EvidenceBackedValue
+    intake: EvidenceBackedValue
+    application_channel: EvidenceBackedValue
+    subject_requirements: list[EvidenceBackedValue] = Field(max_length=3)
+    credit_requirements: list[EvidenceBackedValue] = Field(max_length=3)
+    credit_equivalence: EvidenceBackedValue
+    language_requirements: list[EvidenceBackedValue] = Field(max_length=3)
+    fees: list[EvidenceBackedValue] = Field(max_length=3)
+    deadlines: list[EvidenceBackedValue] = Field(max_length=3)
+    candidate_evidence: list[str] = Field(max_length=12)
+    gaps: list[str] = Field(max_length=20)
+    next_action: str = Field(min_length=5, max_length=1000)
+    citations: list[ProgrammeCitation] = Field(default_factory=list, max_length=114)
+
+
 class RouteOption(StrictModel):
     id: str = Field(pattern=r'^[a-z0-9_-]{1,60}$')
     track: Track
     title: str = Field(min_length=3, max_length=250)
     institution_or_authority: str = Field(min_length=2, max_length=250)
     rationale: str = Field(min_length=10, max_length=2500)
-    requirements: list[Requirement] = Field(min_length=1, max_length=12)
+    requirements: list[Requirement] = Field(min_length=1, max_length=32)
     next_steps: list[str] = Field(min_length=1, max_length=12)
     unresolved_questions: list[str] = Field(max_length=15)
+    programme: ProgrammeDetails | None = None
+
+
+class UniversityProgrammeOption(StrictModel):
+    id: str = Field(pattern=r'^[a-z0-9_-]{1,60}$')
+    track: Literal['masters', 'bachelors']
+    title: str = Field(min_length=3, max_length=250)
+    institution_or_authority: str = Field(min_length=2, max_length=250)
+    rationale: str = Field(min_length=10, max_length=2500)
+    requirements: list[Requirement] = Field(min_length=1, max_length=32)
+    next_steps: list[str] = Field(min_length=1, max_length=12)
+    unresolved_questions: list[str] = Field(max_length=15)
+    programme: ProgrammeDetails
+
+
+class UniversityProgrammeResearchProposal(StrictModel):
+    options: list[UniversityProgrammeOption] = Field(max_length=10)
+    unavailable_tracks: list[Literal['masters', 'bachelors']] = Field(max_length=2)
+    unavailable_reasons: list[TrackUnavailability] = Field(max_length=2)
+    limitations: list[str] = Field(max_length=20)
+
+    @model_validator(mode='after')
+    def explain_unavailable_tracks(self):
+        explanations = [item.track for item in self.unavailable_reasons]
+        if set(explanations) != set(self.unavailable_tracks) or len(explanations) != len(set(explanations)):
+            raise ValueError('Every unavailable academic track requires exactly one explanation')
+        return self
 
 
 class ResearchProposal(StrictModel):
     options: list[RouteOption] = Field(max_length=10)
     unavailable_tracks: list[Track] = Field(max_length=6)
+    unavailable_reasons: list[TrackUnavailability] = Field(default_factory=list, max_length=6)
     limitations: list[str] = Field(max_length=20)
 
 
 class ClaimReview(StrictModel):
     option_id: str
-    requirement_index: int = Field(ge=0, le=11)
+    requirement_index: int = Field(ge=0, le=31)
     verdict: Literal['supported', 'unsupported', 'contradictory']
     reason: str = Field(min_length=5, max_length=2000)
 
 
 class VerificationReport(StrictModel):
-    reviews: list[ClaimReview] = Field(max_length=120)
+    reviews: list[ClaimReview] = Field(max_length=320)
     limitations: list[str] = Field(max_length=20)
 
 

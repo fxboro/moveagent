@@ -11,12 +11,18 @@ from sqlalchemy import create_engine, select, text
 from backend import agent_loop, agents, model_gateway, research_tools
 from backend.app import app
 from backend.database import Base, SessionLocal, engine
+from backend.assignment_scope import assignment_scope, lease_deadline
 from backend.migrations import (
     MODEL_GATEWAY_MIGRATION, downgrade_model_gateway, upgrade_case_inbox,
-    upgrade_department_coordination, upgrade_model_gateway,
+    UNIVERSITY_PROGRAMME_GATEWAY_MIGRATION, downgrade_university_programme_gateway,
+    upgrade_department_coordination, upgrade_model_gateway, upgrade_routing_spending,
+    upgrade_university_programme_gateway,
 )
-from backend.models import AgentCheckpoint, Candidate, ModelRoutePin, ResearchRun, ToolExecution
-from backend.schemas import RoutePlan
+from backend.models import (
+    AgentCheckpoint, Candidate, DepartmentAssignment, DispatchControl,
+    ModelRoutePin, ResearchRun, ToolExecution,
+)
+from backend.schemas import RoutePlan, UniversityProgrammeResearchProposal
 
 PROFILE = {
     'name': 'Gateway Synthetic',
@@ -74,7 +80,7 @@ def test_gateway_workflow_and_approved_drafting(monkeypatch):
             }, 'intake-finish')
         if stage == 'RoutePlan':
             return reply('finish_stage', PLAN, 'plan-finish')
-        if stage == 'ResearchProposal':
+        if stage == 'UniversityProgrammeResearchProposal':
             tool_messages = [m for m in messages if m['role'] == 'tool']
             if not tool_messages:
                 return reply('fetch_page', {'url': 'https://www.daad.de/en/'}, 'fetch')
@@ -90,12 +96,28 @@ def test_gateway_workflow_and_approved_drafting(monkeypatch):
                 'requirements': [{'claim': QUOTE, 'evidence_ids': [evidence],
                                   'candidate_fact': 'BSc computer science.', 'assessment': 'potential_match'}],
                 'next_steps': ['Verify transcript'], 'unresolved_questions': ['Credits remain unknown'],
-            }], 'unavailable_tracks': [], 'limitations': ['Synthetic source.']}, 'research-finish')
+                'programme': {
+                    'institution': {'value': 'Synthetic institution', 'evidence_ids': [evidence]},
+                    'degree': {'value': 'Master of Science', 'evidence_ids': [evidence]},
+                    'intake': {'value': 'Winter 2027', 'evidence_ids': [evidence]},
+                    'application_channel': {'value': 'Institution portal', 'evidence_ids': [evidence]},
+                    'subject_requirements': [], 'credit_requirements': [],
+                    'credit_equivalence': {'value': None, 'evidence_ids': []},
+                    'language_requirements': [], 'fees': [],
+                    'deadlines': [{'value': '31 May 2027', 'evidence_ids': [evidence]}],
+                    'candidate_evidence': ['BSc computer science.'],
+                    'gaps': [], 'next_action': 'Confirm the official programme details.',
+                },
+            }], 'unavailable_tracks': [], 'unavailable_reasons': [],
+                'limitations': ['Synthetic source.']}, 'research-finish')
         if stage == 'VerificationReport':
-            return reply('finish_stage', {'reviews': [{
-                'option_id': 'degree', 'requirement_index': 0, 'verdict': 'supported',
-                'reason': 'Exact synthetic source support.',
-            }], 'limitations': ['Eligibility remains undetermined.']}, 'verify-finish')
+            request = json.loads(messages[-1]['content'])
+            proposal = request['proposal']
+            reviews = [{
+                'option_id': option['id'], 'requirement_index': index,
+                'verdict': 'supported', 'reason': 'Synthetic QA verified the source excerpt.',
+            } for option in proposal['options'] for index, _ in enumerate(option['requirements'])]
+            return reply('finish_stage', {'reviews': reviews, 'limitations': ['Eligibility remains undetermined.']}, 'verify-finish')
         assert stage == 'Dossier'
         return reply('finish_stage', DOSSIER, 'draft-finish')
 
@@ -109,13 +131,14 @@ def test_gateway_workflow_and_approved_drafting(monkeypatch):
         detail = client.get(f'/candidates/{cid}').json()
         assert detail['current_status'] == 'awaiting_approval'
         assert detail['research']['approved_ids'] == [] and detail['dossiers'] == []
-        assert stages == ['IntakeAnalysis', 'RoutePlan', 'ResearchProposal', 'ResearchProposal',
-                          'ResearchProposal', 'VerificationReport']
+        assert stages == ['IntakeAnalysis', 'RoutePlan', 'UniversityProgrammeResearchProposal',
+                          'UniversityProgrammeResearchProposal', 'UniversityProgrammeResearchProposal',
+                          'VerificationReport']
         with SessionLocal() as db:
             pins = {p.operation: p for p in db.scalars(select(ModelRoutePin).where(ModelRoutePin.assessment_id == rid))}
             assert pins['intake'].department == pins['chief_plan'].department == 'candidate_intelligence'
             assert pins['chief_plan'].assignment_id == pins['intake'].assignment_id
-            assert pins['research'].department == 'university_placement'
+            assert pins['university_programme_research'].department == 'university_placement'
             assert pins['verify'].department == 'quality_assurance'
             assert all(p.provider == 'openai' and p.model == 'gpt-4o' for p in pins.values())
         approved = client.post(f'/candidates/{cid}/research/approve', json={
@@ -172,6 +195,48 @@ def new_run():
         db.add(run)
         db.commit()
         return run.id
+
+
+def new_university_assignment():
+    with SessionLocal() as db:
+        candidate = Candidate(**PROFILE, mode='live')
+        db.add(candidate)
+        db.flush()
+        run = ResearchRun(candidate_id=candidate.id, mode='live')
+        db.add(run)
+        db.flush()
+        candidate.active_run_id = run.id
+        from backend.coordination import enqueue
+        assignment = enqueue(db, candidate, run)
+        token = 'synthetic-university-lease'
+        timestamp = lease_deadline()
+        assignment.state = 'running'
+        assignment.lease_token = token
+        assignment.lease_until = timestamp
+        control = db.get(DispatchControl, 1)
+        control.paused = False
+        control.lease_token, control.lease_until = token, timestamp
+        db.commit()
+        return candidate.id, run.id, assignment.id, token
+
+
+def university_payload():
+    return {
+        'profile': {'authorized_facts': {}},
+        'orchestrator_plan': {'recommendations': [{'track': 'masters'}]},
+        'remaining_option_limit': 10,
+        'official_domains': ['daad.de'],
+    }
+
+
+def finish_university():
+    return reply('finish_stage', {
+        'options': [], 'unavailable_tracks': ['masters'],
+        'unavailable_reasons': [{
+            'track': 'masters', 'reason': 'Synthetic failure-recovery test has no programme source.',
+        }],
+        'limitations': ['Synthetic provider failure recovery test.'],
+    }, 'university-finish')
 
 
 def test_pinned_resume_privacy_route_change_and_rollback_switch(monkeypatch):
@@ -273,6 +338,81 @@ def test_pinned_checkpoint_rejects_changed_profile(monkeypatch):
     model.chat.completions.create.assert_not_called()
 
 
+def test_university_operation_authorization_denial_and_same_route_recovery(monkeypatch):
+    monkeypatch.setenv('AGENT_MODE', 'live')
+    monkeypatch.setenv('MOVEAGENT_DATA_POLICY', 'cloud_authorized')
+    monkeypatch.delenv('OPENAI_BASE_URL', raising=False)
+    with TestClient(app):
+        _, rid, assignment_id, token = new_university_assignment()
+        model = fake_client([
+            RuntimeError('synthetic provider interruption'),
+            finish_university(),
+        ])
+        tools = Mock()
+        with assignment_scope(assignment_id, token):
+            with pytest.raises(RuntimeError, match='synthetic provider interruption'):
+                agent_loop.run_loop(
+                    rid, 'university_programmes', 'Synthetic academic task',
+                    {**university_payload(), '_gateway_operation': 'university_programme_research'},
+                    UniversityProgrammeResearchProposal, tools,
+                    ('search_web', 'fetch_page', 'browse_page', 'extract_document',
+                     'save_evidence', 'read_evidence', 'compare_requirements',
+                     'request_human_review'), model,
+                )
+            result = agent_loop.run_loop(
+                rid, 'university_programmes', 'Synthetic academic task',
+                {**university_payload(), '_gateway_operation': 'university_programme_research'},
+                UniversityProgrammeResearchProposal, tools,
+                ('search_web', 'fetch_page', 'browse_page', 'extract_document',
+                 'save_evidence', 'read_evidence', 'compare_requirements',
+                 'request_human_review'), model,
+            )
+        assert result.unavailable_tracks == ['masters']
+        assert model.chat.completions.create.call_count == 2
+        assert all(call.kwargs['model'] == 'gpt-4o'
+                   for call in model.chat.completions.create.call_args_list)
+        with SessionLocal() as db:
+            checkpoint = db.scalar(select(AgentCheckpoint).where(
+                AgentCheckpoint.run_id == rid, AgentCheckpoint.stage == 'university_programmes'))
+            pin = db.get(ModelRoutePin, checkpoint.id)
+            assert pin.operation == 'university_programme_research'
+            assert pin.department == 'university_placement'
+            assert checkpoint.result
+            db.get(DepartmentAssignment, assignment_id).state = 'completed'
+            control = db.get(DispatchControl, 1)
+            control.lease_token = control.lease_until = None
+            db.commit()
+
+        _, denied_run, denied_assignment, denied_token = new_university_assignment()
+        monkeypatch.setenv('MOVEAGENT_DATA_POLICY', 'local_only')
+        denied_model = fake_client([])
+        with assignment_scope(denied_assignment, denied_token):
+            with pytest.raises(model_gateway.GatewayError, match='No authorized'):
+                agent_loop.run_loop(
+                    denied_run, 'university_programmes', 'Synthetic academic task',
+                    {**university_payload(), '_gateway_operation': 'university_programme_research'},
+                    UniversityProgrammeResearchProposal, Mock(),
+                    ('search_web', 'fetch_page', 'browse_page', 'extract_document',
+                     'save_evidence', 'read_evidence', 'compare_requirements',
+                     'request_human_review'), denied_model,
+                )
+        denied_model.chat.completions.create.assert_not_called()
+        with SessionLocal() as db:
+            db.get(DepartmentAssignment, denied_assignment).state = 'completed'
+            control = db.get(DispatchControl, 1)
+            control.lease_token = control.lease_until = None
+            db.commit()
+        monkeypatch.setenv('MOVEAGENT_DATA_POLICY', 'cloud_authorized')
+
+
+def test_unavailable_academic_track_requires_an_explanation():
+    with pytest.raises(ValueError, match='exactly one explanation'):
+        UniversityProgrammeResearchProposal.model_validate({
+            'options': [], 'unavailable_tracks': ['bachelors'],
+            'unavailable_reasons': [], 'limitations': [],
+        })
+
+
 def test_reused_tool_id_cannot_replay_an_unrelated_receipt():
     Base.metadata.create_all(engine)
     rid = new_run()
@@ -329,3 +469,32 @@ def test_additive_migration_and_rollback():
         assert connection.execute(text('SELECT count(*) FROM candidates WHERE id=77')).scalar_one() == 1
         assert connection.execute(text("SELECT count(*) FROM sqlite_master WHERE name='model_route_pins'")).scalar_one() == 0
     engine.dispose()
+
+
+def test_university_operation_policy_migration_and_safe_rollback():
+    test_engine = create_engine('sqlite:///:memory:')
+    Base.metadata.create_all(test_engine)
+    upgrade_routing_spending(test_engine)
+    upgrade_model_gateway(test_engine)
+    upgrade_university_programme_gateway(test_engine)
+    with test_engine.connect() as connection:
+        row = connection.execute(text(
+            "SELECT enabled, active, capabilities, protocol FROM model_routing_policies "
+            "WHERE operation='university_programme_research' "
+            "AND department='university_placement'"
+        )).one()
+        assert row.enabled and row.active
+        assert json.loads(row.capabilities) == ['tool_calls', 'structured_output', 'external_tools']
+        assert row.protocol == 'openai-chat-completions'
+        assert connection.execute(text(
+            'SELECT count(*) FROM schema_migrations WHERE id=:id'
+        ), {'id': UNIVERSITY_PROGRAMME_GATEWAY_MIGRATION}).scalar_one() == 1
+    downgrade_university_programme_gateway(test_engine)
+    with test_engine.connect() as connection:
+        assert connection.execute(text(
+            "SELECT count(*) FROM model_routing_policies WHERE operation='university_programme_research'"
+        )).scalar_one() == 0
+        assert connection.execute(text(
+            'SELECT count(*) FROM schema_migrations WHERE id=:id'
+        ), {'id': UNIVERSITY_PROGRAMME_GATEWAY_MIGRATION}).scalar_one() == 0
+    test_engine.dispose()

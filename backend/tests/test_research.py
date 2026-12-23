@@ -7,8 +7,14 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from backend.app import app
 from backend.database import SessionLocal, Base, engine
-from backend.models import Candidate, ResearchRun, SourceDocument, AgentCheckpoint, ToolExecution
-from backend.schemas import IntakeAnalysis, RoutePlan, ResearchProposal, VerificationReport, Dossier
+from backend.models import (
+    Candidate, CaseQuestion, Evidence, IntakeRoute, ResearchRun, SourceDocument,
+    AgentCheckpoint, ToolExecution,
+)
+from backend.schemas import (
+    IntakeAnalysis, RoutePlan, ResearchProposal, UniversityProgrammeResearchProposal,
+    VerificationReport, Dossier,
+)
 from backend.research_tools import ResearchTools, source_url
 from backend import research_workflow as workflow, agent_loop, research_tools
 
@@ -51,13 +57,46 @@ def mock_stages(monkeypatch, verdict='supported', fail_once=False):
                 conflicts=[], questions=[], limitations=['Synthetic stage fixture, not route advice.'])
         if stage == 'plan':
             return plan_data()
+        if stage == 'university_programmes':
+            document_text = QUOTE + ' Applications close 31 May 2027.'
+            document = tools.store_document('https://www.daad.de/en/', 'Synthetic homepage', document_text, [], 'http')
+            eid = tools.save_evidence(document['document_id'], QUOTE, document_text)['evidence_id']
+            return UniversityProgrammeResearchProposal.model_validate({
+                'options': [dict(
+                    id='masters', track='masters', title='masters research option',
+                    institution_or_authority='Synthetic institution',
+                    rationale='Illustrative programme-level option for testing route handoff.',
+                    requirements=[dict(claim=QUOTE, evidence_ids=[eid],
+                                       candidate_fact='BSc computer science.', assessment='potential_match')],
+                    next_steps=['Verify all remaining requirements'], unresolved_questions=['Recognition is unconfirmed'],
+                    programme=dict(
+                        institution=dict(value='Synthetic institution', evidence_ids=[eid]),
+                        degree=dict(value='Master of Science', evidence_ids=[eid]),
+                        intake=dict(value='Winter 2027', evidence_ids=[eid]),
+                        application_channel=dict(value='Institution portal', evidence_ids=[eid]),
+                        subject_requirements=[], credit_requirements=[],
+                        credit_equivalence=dict(value='Equivalent to 180 credits', evidence_ids=[eid]),
+                        language_requirements=[], fees=[],
+                        deadlines=[dict(value='31 May 2027', evidence_ids=[eid])],
+                        candidate_evidence=['BSc computer science.'], gaps=[],
+                        next_action='Confirm the programme deadline with the institution.',
+                    ),
+                )],
+                'unavailable_tracks': [], 'unavailable_reasons': [],
+                'limitations': ['Synthetic homepage; tests only'],
+            })
         if stage == 'research':
-            assert payload['orchestrator_plan']['recommendations'][1]['track'] == 'ausbildung'
+            assert all(item['track'] != 'masters' for item in payload['orchestrator_plan']['recommendations'])
             document = tools.store_document('https://www.make-it-in-germany.com/en/', 'Synthetic official document', QUOTE, [], 'http')
             eid = tools.save_evidence(document['document_id'], QUOTE, QUOTE)['evidence_id']
-            return ResearchProposal.model_validate({'options': [dict(id=t, track=t, title=t + ' research option', institution_or_authority='Synthetic authority', rationale='Illustrative option for testing route handoff.', requirements=[dict(claim=QUOTE, evidence_ids=[eid], candidate_fact='BSc computer science.', assessment='potential_match')], next_steps=['Verify all remaining requirements'], unresolved_questions=['Recognition is unconfirmed']) for t in ['masters', 'ausbildung', 'opportunity_card', 'blue_card']], 'unavailable_tracks': [], 'limitations': ['Synthetic source, tests only']})
+            return ResearchProposal.model_validate({'options': [dict(id=t, track=t, title=t + ' research option', institution_or_authority='Synthetic authority', rationale='Illustrative option for testing route handoff.', requirements=[dict(claim=QUOTE, evidence_ids=[eid], candidate_fact='BSc computer science.', assessment='potential_match')], next_steps=['Verify all remaining requirements'], unresolved_questions=['Recognition is unconfirmed']) for t in ['ausbildung', 'opportunity_card', 'blue_card']], 'unavailable_tracks': [], 'limitations': ['Synthetic source, tests only']})
         if stage == 'verify':
-            return VerificationReport(reviews=[dict(option_id=t, requirement_index=0, verdict=verdict, reason='Synthetic verification result') for t in ['masters', 'ausbildung', 'opportunity_card', 'blue_card']], limitations=['Candidate eligibility undetermined'])
+            return VerificationReport(reviews=[
+                dict(option_id=option['id'], requirement_index=index, verdict=verdict,
+                     reason='Synthetic verification result')
+                for option in payload['proposal']['options']
+                for index, _ in enumerate(option['requirements'])
+            ], limitations=['Candidate eligibility undetermined'])
         assert stage == 'draft'
         assert {o['track'] for o in payload['approved_options']} == {'ausbildung', 'opportunity_card'}
         return Dossier(motivation_letter='Synthetic training preparation note. Verify all candidate facts before use.', cover_letter='Synthetic training cover letter. No eligibility or offer is confirmed.', email_draft='Synthetic enquiry about training and migration requirements.')
@@ -73,6 +112,15 @@ def test_mixed_route_handoff_and_human_gate(monkeypatch):
         detail = client.get(f'/candidates/{cid}').json()
         assert detail['current_status'] == 'awaiting_approval'
         assert len(detail['research']['proposal']['options']) == 4
+        academic = next(option for option in detail['research']['proposal']['options'] if option['track'] == 'masters')
+        assert academic['programme']['credit_equivalence']['value'] is None
+        assert academic['programme']['deadlines'][0]['value'] is None
+        assert any('generic homepage' in gap for gap in academic['programme']['gaps'])
+        with SessionLocal() as db:
+            assert db.scalar(select(CaseQuestion.id).where(
+                CaseQuestion.candidate_id == cid,
+                CaseQuestion.question.like('%Immigration & Recognition is planned%'),
+            ))
         assert detail['matches'] == []
         assert detail['dossiers'] == []
         assert client.post(f'/candidates/{cid}/approve', json={'approved_ids': [1]*10}).status_code == 409
@@ -85,7 +133,7 @@ def test_mixed_route_handoff_and_human_gate(monkeypatch):
         detail = client.get(f'/candidates/{cid}').json()
         assert detail['current_status'] == 'completed'
         assert len(detail['dossiers']) == 3
-        assert [c[0] for c in calls] == ['intake', 'plan', 'research', 'verify', 'draft']
+        assert [c[0] for c in calls] == ['intake', 'plan', 'university_programmes', 'research', 'verify', 'draft']
         assert client.get(f'/candidates/{cid}/export/pdf').content.startswith(b'%PDF')
 
 
@@ -261,3 +309,163 @@ def test_route_coverage_and_verifier_completeness(monkeypatch):
             proposal = ResearchProposal.model_validate_json(run.proposals)
             with pytest.raises(RuntimeError, match='every requirement'):
                 workflow.verify_mechanically(db, run, db.get(Candidate, cid), proposal, VerificationReport(reviews=[], limitations=[]))
+
+
+def test_programme_pdf_keeps_two_intakes_and_unknown_credit_equivalence():
+    from io import BytesIO
+    from reportlab.pdfgen.canvas import Canvas
+    from backend.schemas import UniversityProgrammeResearchProposal
+
+    cid, rid = create_run()
+    stream = BytesIO()
+    canvas = Canvas(stream)
+    excerpt = (
+        'The Master of Science in Synthetic Computing accepts applications for winter and summer intake. '
+        'The winter intake deadline is 31 May 2027. The summer intake deadline is 30 November 2027. '
+        'Applicants must submit transcripts for institutional credit review.'
+    )
+    canvas.drawString(40, 750, excerpt)
+    canvas.save()
+    title, extracted, links = research_tools.extract_bytes(stream.getvalue(), 'application/pdf')
+    with SessionLocal() as db:
+        candidate, run = db.get(Candidate, cid), db.get(ResearchRun, rid)
+        tools = ResearchTools(rid, {'cv': PROFILE['raw_cv_text']})
+        document = tools.store_document(
+            'https://www.daad.de/en/study/programmes/synthetic-computing-guide.pdf',
+            title, extracted, links, 'http',
+        )
+        evidence = tools.save_evidence(document['document_id'], excerpt[:180], extracted)['evidence_id']
+        plan = plan_data().model_copy(update={
+            'recommendations': [item for item in plan_data().recommendations if item.track == 'masters'],
+        })
+        options = []
+        for intake, deadline in (
+            ('Winter 2027', '31 May 2027'),
+            ('Summer 2027', '30 November 2027'),
+        ):
+            options.append({
+                'id': intake.split()[0].lower() + '-programme',
+                'track': 'masters',
+                'title': 'Synthetic Computing ' + intake,
+                'institution_or_authority': 'Synthetic University',
+                'rationale': 'Separate intake option; admission requirements require institutional review.',
+                'requirements': [{
+                    'claim': excerpt[:180], 'evidence_ids': [evidence],
+                    'candidate_fact': 'BSc computer science.',
+                    'assessment': 'potential_match',
+                }],
+                'next_steps': ['Confirm the official intake and credit decision.'],
+                'unresolved_questions': ['Credit equivalence remains unknown.'],
+                'programme': {
+                    'institution': {'value': 'Synthetic University', 'evidence_ids': [evidence]},
+                    'degree': {'value': 'Master of Science in Synthetic Computing', 'evidence_ids': [evidence]},
+                    'intake': {'value': intake, 'evidence_ids': [evidence]},
+                    'application_channel': {'value': 'University application portal', 'evidence_ids': [evidence]},
+                    'subject_requirements': [], 'credit_requirements': [{
+                        'value': 'Transcripts required for credit review', 'evidence_ids': [evidence],
+                    }],
+                    'credit_equivalence': {'value': 'Equivalent', 'evidence_ids': [evidence]},
+                    'language_requirements': [], 'fees': [],
+                    'deadlines': [{'value': deadline, 'evidence_ids': [evidence]}],
+                    'candidate_evidence': ['BSc computer science.'],
+                    'gaps': [], 'next_action': 'Request an institutional credit assessment.',
+                },
+            })
+        normalized = workflow.validate_university_proposal(
+            db, run, candidate, plan,
+            UniversityProgrammeResearchProposal(
+            options=options, unavailable_tracks=[], unavailable_reasons=[], limitations=[],
+            ),
+            remaining_option_limit=10,
+        )
+        assert [option.programme.intake.value for option in normalized.options] == [
+            'Winter 2027', 'Summer 2027',
+        ]
+        assert all(option.programme.credit_equivalence.value is None for option in normalized.options)
+        assert all(option.programme.deadlines[0].value for option in normalized.options)
+        assert all(option.programme.citations[0].excerpt == extracted for option in normalized.options)
+        assert all(option.programme.citations[0].retrieved_at == document['retrieved_at'] for option in normalized.options)
+
+
+def test_carried_university_option_remaps_programme_citation_evidence():
+    import hashlib
+    from backend.research_reuse import reusable_options
+    from backend.schemas import ResearchProposal
+
+    with SessionLocal() as db:
+        candidate = Candidate(**PROFILE, mode='live')
+        db.add(candidate)
+        db.flush()
+        previous = ResearchRun(candidate_id=candidate.id, version=1, profile_version=1, mode='live')
+        current = ResearchRun(candidate_id=candidate.id, version=2, profile_version=2, mode='live')
+        db.add_all([previous, current])
+        db.flush()
+        candidate.profile_version = 2
+        candidate.active_run_id = current.id
+        previous.superseded_by_run_id = current.id
+        excerpt = 'Synthetic official programme requirements are published for applicants.'
+        retrieved = datetime.now(timezone.utc).isoformat()
+        document = SourceDocument(
+            run_id=previous.id, url='https://www.daad.de/en/study/programmes/guide.pdf',
+            title='Synthetic programme guide', content=excerpt,
+            content_hash=hashlib.sha256(excerpt.encode()).hexdigest(),
+            retrieved_at=retrieved, method='http',
+        )
+        db.add(document)
+        db.flush()
+        evidence = Evidence(
+            run_id=previous.id, document_id=document.id, claim=excerpt, excerpt=excerpt,
+        )
+        db.add(evidence)
+        db.flush()
+        proposal = ResearchProposal.model_validate({
+            'options': [{
+                'id': 'masters-guide', 'track': 'masters', 'title': 'Synthetic masters option',
+                'institution_or_authority': 'Synthetic institution',
+                'rationale': 'A sourced programme route remains conditional on human review.',
+                'requirements': [{
+                    'claim': excerpt, 'evidence_ids': [evidence.id],
+                    'candidate_fact': 'BSc computer science.', 'assessment': 'potential_match',
+                }],
+                'next_steps': ['Confirm the official programme requirements.'],
+                'unresolved_questions': [],
+                'programme': {
+                    'institution': {'value': 'Synthetic institution', 'evidence_ids': [evidence.id]},
+                    'degree': {'value': 'Master of Science', 'evidence_ids': [evidence.id]},
+                    'intake': {'value': 'Winter 2027', 'evidence_ids': [evidence.id]},
+                    'application_channel': {'value': 'University portal', 'evidence_ids': [evidence.id]},
+                    'subject_requirements': [], 'credit_requirements': [],
+                    'credit_equivalence': {'value': None, 'evidence_ids': []},
+                    'language_requirements': [], 'fees': [], 'deadlines': [],
+                    'candidate_evidence': ['BSc computer science.'], 'gaps': [],
+                    'next_action': 'Confirm the programme requirements.',
+                    'citations': [{
+                        'evidence_id': evidence.id, 'claim': excerpt, 'excerpt': excerpt,
+                        'title': document.title, 'url': document.url,
+                        'retrieved_at': retrieved, 'method': 'http',
+                    }],
+                },
+            }],
+            'unavailable_tracks': [], 'limitations': [],
+        })
+        previous.proposals = proposal.model_dump_json()
+        for assessment in (previous, current):
+            db.add(IntakeRoute(
+                candidate_id=candidate.id, assessment_id=assessment.id, track='masters',
+                priority='primary', rationale='Synthetic university route.',
+                sequencing='Research only.', categories='[]', fact_ids='[]',
+                question_ids='[]', state='conditional',
+            ))
+        db.commit()
+        current_plan = plan_data().model_copy(update={
+            'recommendations': [item for item in plan_data().recommendations if item.track == 'masters'],
+        })
+        carried = reusable_options(db, current, current_plan)
+        copied = carried.options[0]
+        copied_id = copied.programme.citations[0].evidence_id
+        copied_evidence = db.get(Evidence, copied_id)
+        assert copied_id != evidence.id
+        assert copied_evidence.run_id == current.id
+        assert copied.programme.institution.evidence_ids == [copied_id]
+        assert copied.requirements[0].evidence_ids == [copied_id]
+        assert copied.programme.citations[0].retrieved_at == retrieved

@@ -12,7 +12,10 @@ from backend.migrations import (
     upgrade_case_inbox,
 )
 from backend.models import Candidate, Evidence, GeneratedDossier, ResearchRun, SourceDocument
-from backend.schemas import Dossier, IntakeAnalysis, ResearchProposal, RoutePlan, VerificationReport
+from backend.schemas import (
+    Dossier, IntakeAnalysis, ResearchProposal, RoutePlan,
+    UniversityProgrammeResearchProposal, VerificationReport,
+)
 from backend import research_workflow as workflow
 
 
@@ -66,6 +69,42 @@ def test_language_certificate_reassessment_comparison_and_approval_isolation(mon
                 'combination_strategy': 'Compare conditional routes as facts are verified.',
                 'missing_profile_information': [] if verified_langs else ['Verified German B2 language certificate'],
             })
+        if stage == 'university_programmes':
+            doc = tools.store_document(
+                'https://www.daad.de/en/studying-in-germany/requirements/',
+                'Synthetic DAAD language requirements', SOURCE_QUOTE, [], 'http',
+            )
+            eid = tools.save_evidence(doc['document_id'], SOURCE_QUOTE, SOURCE_QUOTE)['evidence_id']
+            has_b2 = any(
+                f['category'] == 'languages' and 'B2' in (f['value'] or '')
+                for f in payload['profile']['authorized_facts']['verified_documents']
+            )
+            fact_quote = CERT_QUOTE if has_b2 else 'BSc in mechanical engineering.'
+            return UniversityProgrammeResearchProposal.model_validate({
+                'options': [{
+                    'id': 'masters-opt', 'track': 'masters', 'title': 'masters synthetic option',
+                    'institution_or_authority': 'Synthetic authority',
+                    'rationale': 'Synthetic conditional option for reassessment test.',
+                    'requirements': [{
+                        'claim': SOURCE_QUOTE, 'evidence_ids': [eid],
+                        'candidate_fact': fact_quote, 'assessment': 'potential_match',
+                    }],
+                    'next_steps': ['Verify documents with authority'], 'unresolved_questions': [],
+                    'programme': {
+                        'institution': {'value': 'Synthetic University', 'evidence_ids': [eid]},
+                        'degree': {'value': 'Master of Science', 'evidence_ids': [eid]},
+                        'intake': {'value': 'Winter 2027', 'evidence_ids': [eid]},
+                        'application_channel': {'value': 'University application portal', 'evidence_ids': [eid]},
+                        'subject_requirements': [], 'credit_requirements': [],
+                        'credit_equivalence': {'value': None, 'evidence_ids': []},
+                        'language_requirements': [], 'fees': [], 'deadlines': [],
+                        'candidate_evidence': [fact_quote], 'gaps': [],
+                        'next_action': 'Verify the official programme requirements.',
+                    },
+                }],
+                'unavailable_tracks': [], 'unavailable_reasons': [],
+                'limitations': ['Synthetic test source only.'],
+            })
         if stage == 'research':
             doc = tools.store_document(
                 'https://www.daad.de/en/studying-in-germany/requirements/',
@@ -108,8 +147,8 @@ def test_language_certificate_reassessment_comparison_and_approval_isolation(mon
             options = payload['proposal']['options']
             return VerificationReport(
                 reviews=[
-                    dict(option_id=o['id'], requirement_index=0, verdict='supported', reason='Exact quote verified.')
-                    for o in options
+                    dict(option_id=o['id'], requirement_index=index, verdict='supported', reason='Exact quote verified.')
+                    for o in options for index, _ in enumerate(o['requirements'])
                 ],
                 limitations=['Eligibility remains undetermined.'],
             )
@@ -187,7 +226,7 @@ def test_language_certificate_reassessment_comparison_and_approval_isolation(mon
 
         # Check v2 completed verification using exact quote from versioned fact (not in raw_cv_text)
         d2 = client.get(f'/candidates/{cid}').json()
-        assert d2['current_status'] == 'awaiting_approval'
+        assert d2['current_status'] == 'awaiting_approval', d2.get('error')
         assert d2['research']['assessment_id'] == v2_id
         assert d2['research']['version'] == 2
         assert d2['research']['approved_ids'] == []

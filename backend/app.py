@@ -47,6 +47,7 @@ from .case_memory import (
 from .migrations import (
     upgrade_case_inbox, upgrade_candidate_memory, upgrade_department_coordination,
     upgrade_candidate_intelligence, upgrade_model_gateway, upgrade_routing_spending,
+    upgrade_university_programme_gateway,
 )
 from .model_gateway import MODEL, readiness
 from .local_inference import OllamaAdapter, local_status
@@ -65,6 +66,7 @@ async def lifespan(app):
     upgrade_candidate_intelligence(engine)
     upgrade_model_gateway(engine)
     upgrade_routing_spending(engine)
+    upgrade_university_programme_gateway(engine)
     with SessionLocal() as db:
         interrupted = list(db.scalars(select(Candidate).where(Candidate.current_status.in_(['queued', 'triage', 'matching', 'approved', 'drafting', 'researching', 'verifying']))))
         for candidate in interrupted:
